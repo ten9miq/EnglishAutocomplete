@@ -16,6 +16,7 @@ class EacUia {
     static Context() => EacFieldGuard.Context()
     static Begin() => this.Deadline := A_TickCount + 200
     static Check() {
+        EacHangWatch.Trace(1, EacUiaFieldProvider.Stage, this.LastProperty)
         if this.Deadline && A_TickCount > this.Deadline
             throw Error("UIA deadline")
     }

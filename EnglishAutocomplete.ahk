@@ -13,6 +13,7 @@ EacStarted := A_TickCount
 EacRuntime := EacRuntimeLog(A_ScriptDir "\user")
 EacRuntime.Write("start", "ahk=" A_AhkVersion)
 OnExit ObjBindMethod(EacRuntime, "OnExit")
+EacWatch := EacHangWatch(A_ScriptDir, EacRuntime)
 try {
     EacSettings := EacConfig(A_ScriptDir)
     EacApp := EacApplication(EacSettings)
@@ -30,7 +31,7 @@ try {
     A_TrayMenu.Add("診断状態", (*) => MsgBox("状態: " (EacSettings.Enabled ? "有効" : "無効")
         "`n学習DB: " (EacApp.User.Enabled ? "利用可能" : EacApp.User.Fault)
         "`n入力欄の判定: " (EacApp.HasOwnProp("SafetyReason") ? EacApp.SafetyReason : "待機")
-        "`n" EacApp.Fault "`n起動初期化: " EacInitMs " ms"))
+        "`n" EacApp.Fault "`nハング診断: " EacWatch.Status "`n起動初期化: " EacInitMs " ms"))
     A_TrayMenu.Add("終了", (*) => ExitApp())
     A_IconTip := "EnglishAutocomplete: Ctrl+Alt+Space で確定"
     Persistent

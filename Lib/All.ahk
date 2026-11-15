@@ -2,6 +2,7 @@
 #Include SQLite.ahk
 #Include Config.ahk
 #Include RuntimeLog.ahk
+#Include HangWatch.ahk
 #Include Dpi.ahk
 #Include FieldGuard.ahk
 #Include UiaFieldProvider.ahk

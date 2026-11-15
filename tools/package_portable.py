@@ -19,7 +19,7 @@ def package(destination=None):
             if path.is_file() and not EXCLUDE.intersection(path.relative_to(ROOT).parts):
                 if path.name.startswith("resident-metrics") and path.suffix == ".json":
                     continue
-                if path.suffix.lower() in {".ahk", ".db", ".json", ".jsonl", ".md", ".txt", ".py", ".ps1", ".html"}:
+                if path.suffix.lower() in {".ahk", ".db", ".json", ".jsonl", ".md", ".txt", ".py", ".ps1", ".cs", ".html"}:
                     paths.append(path)
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for path in sorted(set(paths)):
@@ -29,6 +29,8 @@ def package(destination=None):
     with zipfile.ZipFile(destination) as archive:
         assert archive.testzip() is None
         assert "EnglishAutocomplete/data/dictionary.db" in archive.namelist()
+        assert "EnglishAutocomplete/tools/hang_watch.ps1" in archive.namelist()
+        assert "EnglishAutocomplete/tools/HangObserver.cs" in archive.namelist()
         assert not any("/user/" in name or "/sources/" in name or "/results/" in name for name in archive.namelist())
         assert not any("/resident-metrics" in name for name in archive.namelist())
         assert "EnglishAutocomplete/licenses/SCOWL-Copyright.txt" in archive.namelist()

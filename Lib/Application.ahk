@@ -136,6 +136,7 @@ class EacApplication {
     }
 
     OnChar(hook, text) {
+        EacHangWatch.Trace(5)
         if this.Sending || !this.Config.Enabled
             return
         if (this.EnterLatched || this.Accepting) && (text = "`r" || text = "`n" || text = "`r`n")
@@ -315,6 +316,7 @@ class EacApplication {
     }
 
     Tick() {
+        EacHangWatch.Trace(4)
         if !this.Config.Enabled
             return
         if this.Tracker.Word = "" && !this.Visible && !this.Pending.Length
@@ -351,6 +353,7 @@ class EacApplication {
     }
 
     Refresh() {
+        EacHangWatch.Trace(2)
         if this.Sending || this.Accepting
             return
         try {
@@ -826,6 +829,7 @@ class EacApplication {
     }
 
     Commit() {
+        EacHangWatch.Trace(3)
         if this.Accepting && this.Selected < 1
             return false
         generation := this.Tracker.Generation

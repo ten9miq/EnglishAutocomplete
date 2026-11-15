@@ -6,6 +6,8 @@ tests/results/
 dist/
 *.tmp
 *.log
+*.dmp
+*.dmp.partial
 logs/
 *.zip
 *.csv
