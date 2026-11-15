@@ -44,6 +44,7 @@ foreach ($entry in @('EnglishAutocomplete.ahk','ManageDictionary.ahk','tests/fix
 }
 Write-Output "Temporary syntax wrappers removed=$(!(Test-Path (Join-Path $root '.syntax-check.ahk')))"
 if (Test-Path (Join-Path $root 'tests/core.ahk')) { Invoke-Ahk (Join-Path $root 'tests/core.ahk') }
+if (Test-Path (Join-Path $root 'tests/runtime.ahk')) { Invoke-Ahk (Join-Path $root 'tests/runtime.ahk') }
 if (Test-Path (Join-Path $root 'tests/ime.ahk')) { Invoke-Ahk (Join-Path $root 'tests/ime.ahk') }
 if (Test-Path (Join-Path $root 'tests/navigation.ahk')) { Invoke-Ahk (Join-Path $root 'tests/navigation.ahk') }
 if (Test-Path (Join-Path $root 'tests/forget.ahk')) { Invoke-Ahk (Join-Path $root 'tests/forget.ahk') }

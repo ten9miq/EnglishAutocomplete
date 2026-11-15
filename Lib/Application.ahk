@@ -10,6 +10,7 @@ class EacApplication {
     LearningTracker := EacLearningTracker()
     Items := []
     Fault := ""
+    Diagnostics := false
     InputModifierMask := 0
     LastInputAt := 0
     Navigating := false
@@ -135,7 +136,7 @@ class EacApplication {
     }
 
     OnChar(hook, text) {
-        if this.Sending
+        if this.Sending || !this.Config.Enabled
             return
         if (this.EnterLatched || this.Accepting) && (text = "`r" || text = "`n" || text = "`r`n")
             return
@@ -314,6 +315,8 @@ class EacApplication {
     }
 
     Tick() {
+        if !this.Config.Enabled
+            return
         if this.Tracker.Word = "" && !this.Visible && !this.Pending.Length
             return ; no caret or UIA work while idle
         if this.Visible && this.Target && this.Target.Field.HasOwnProp("Identity")
@@ -465,13 +468,42 @@ class EacApplication {
                     this.Gui.Hide()
                 return
             }
-        } catch {
-            this.Fault := "Autocomplete suspended after runtime error; reload from tray"
-            this.Reset()
-            this.Config.Enabled := false
-            if this.Config.Debug
-                try FileAppend FormatTime(, "yyyy-MM-dd HH:mm:ss") " runtime fault; no input text recorded`n", this.Config.DataDirectory "\status.log", "UTF-8"
+        } catch as err {
+            this.RuntimeFault(err, "refresh")
         }
+    }
+
+    HandleError(err, mode) {
+        if this.Diagnostics
+            this.Diagnostics.Error(err, "callback", mode)
+        ; Critical interpreter/native errors cannot be recovered by OnError.
+        if mode = "ExitApp"
+            return 0
+        this.RuntimeFault(err, "callback", false)
+        return 1 ; abort the failed thread, never continue a partial operation
+    }
+
+    RuntimeFault(err, source, record := true) {
+        ; Invalidate key interception before cleanup, which can itself fail.
+        this.Config.Enabled := false
+        this.Visible := false, this.Target := false
+        this.NavigationPending := false, this.QueuedNavigation := [], this.QueuedAccept := false
+        this.EnterLatched := false, this.EnterActionArmed := false, this.Accepting := false
+        this.DeleteLatched := false, this.DeleteActionArmed := false, this.DeleteArmedItem := false
+        this.Fault := "実行時エラーで補完を停止しました。トレイから設定を再読込してください。"
+        if record && this.Diagnostics
+            this.Diagnostics.Error(err, source)
+        try SetTimer this.RefreshCallback, 0
+        try this.Reset()
+        if this.Diagnostics {
+            this.Diagnostics.Write("suspended", "source=" source)
+            this.NotifyFault()
+        }
+    }
+
+    NotifyFault() {
+        try A_IconTip := "EnglishAutocomplete: エラーで停止（設定を再読込）"
+        try TrayTip this.Fault, "EnglishAutocomplete"
     }
 
     FlushLearning(snapshot) {

@@ -10,9 +10,14 @@ A_HotkeyInterval := 2000
 A_MaxHotkeysPerInterval := 300
 try DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")
 EacStarted := A_TickCount
+EacRuntime := EacRuntimeLog(A_ScriptDir "\user")
+EacRuntime.Write("start", "ahk=" A_AhkVersion)
+OnExit ObjBindMethod(EacRuntime, "OnExit")
 try {
     EacSettings := EacConfig(A_ScriptDir)
     EacApp := EacApplication(EacSettings)
+    EacApp.Diagnostics := EacRuntime
+    OnError ObjBindMethod(EacApp, "HandleError")
     OnMessage(DllCall("RegisterWindowMessageW", "Str", "EnglishAutocomplete.Diagnostics.v1", "UInt"),
         ObjBindMethod(EacApp, "DiagnosticPacket"))
     EacInitMs := A_TickCount - EacStarted
@@ -29,15 +34,18 @@ try {
     A_TrayMenu.Add("終了", (*) => ExitApp())
     A_IconTip := "EnglishAutocomplete: Ctrl+Alt+Space で確定"
     Persistent
+    EacRuntime.Write("ready")
 } catch as err {
+    EacRuntime.Error(err, "startup")
     FileAppend "EnglishAutocomplete startup failed: " err.Message "`n", "**"
     ExitApp 1
 }
 }
 
 EacToggle() {
-    global EacSettings, EacApp
+    global EacSettings, EacApp, EacRuntime
     EacSettings.Enabled := !EacSettings.Enabled
+    EacRuntime.Write("toggle", "enabled=" EacSettings.Enabled)
     EacApp.Reset()
     A_IconTip := "EnglishAutocomplete: " (EacSettings.Enabled ? "有効" : "無効")
 }

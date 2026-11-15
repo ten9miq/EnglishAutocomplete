@@ -1,6 +1,7 @@
 #Requires AutoHotkey v2.0+
 #Include SQLite.ahk
 #Include Config.ahk
+#Include RuntimeLog.ahk
 #Include Dpi.ahk
 #Include FieldGuard.ahk
 #Include UiaFieldProvider.ahk
