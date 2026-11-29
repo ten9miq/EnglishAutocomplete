@@ -2,6 +2,7 @@ param(
     [string]$Ahk = "$env:LOCALAPPDATA\Programs\AutoHotkey\v2\AutoHotkey64.exe",
     [switch]$Integration,
     [switch]$CaseOnly,
+    [switch]$DateTimeOnly,
     [switch]$LearningOnly,
     [switch]$ImeIntegration,
     [switch]$Dpi,
@@ -59,6 +60,7 @@ if (Test-Path (Join-Path $root 'tests/continuation.ahk')) { Invoke-Ahk (Join-Pat
 if (Test-Path (Join-Path $root 'tests/learning.ahk')) { Invoke-Ahk (Join-Path $root 'tests/learning.ahk') }
 if ($Integration) { Invoke-Ahk (Join-Path $root 'tests/integration.ahk') }
 elseif ($CaseOnly) { Invoke-Ahk -Script (Join-Path $root 'tests/integration.ahk') -ExtraArgs @('--case-only') }
+elseif ($DateTimeOnly) { Invoke-Ahk -Script (Join-Path $root 'tests/integration.ahk') -ExtraArgs @('--date-time-only') }
 elseif ($LearningOnly) { Invoke-Ahk -Script (Join-Path $root 'tests/integration.ahk') -ExtraArgs @('--learning-only') }
 if ($ImeIntegration) { Invoke-Ahk (Join-Path $root 'tests/ime-integration.ahk') }
 if ($Dpi) { Invoke-Ahk (Join-Path $root 'tests/dpi.ahk') }

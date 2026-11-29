@@ -143,6 +143,7 @@ class EacApplication {
             return
         ; Some InputHook notifications can precede the hotkey action for the
         ; same key. Candidate-control characters must not finish the prefix.
+        dateCandidate := this.DateCandidate()
         if (this.Visible || this.NavigationPending) && this.Target {
             policy := this.Target.Policy
             if (text = "`t" && (policy.ImeStyleKeys || policy.Tab))
@@ -150,12 +151,13 @@ class EacApplication {
                     && ((this.Navigating && this.Selected > 0) || (this.NavigationPending && this.QueuedNavigation.Length))
                     && (policy.Enter || policy.ImeStyleKeys))
                 return
-            if this.Navigating && policy.Keys && policy.ImeStyleKeys
+            if this.Navigating && policy.Keys && policy.ImeStyleKeys && !(dateCandidate && dateCandidate.TypedDate)
                 && RegExMatch(text, "^[1-9]$") && Integer(text) <= this.CandidateCount()
                 return ; the suppressed number key may notify before its action
         }
-        continuing := (this.Visible || this.NavigationPending) && this.Target
+        continuing := (this.Visible || this.NavigationPending) && this.Target && !dateCandidate
             && RegExMatch(text, "^[A-Za-z0-9_'.-]+$")
+            && !EacDateTimeSuggestions.Describe(this.Tracker.Word text)
         this.ClearSelection()
         this.QueuedNavigation := [], this.QueuedAccept := false
         this.TextRetryAt := 0
@@ -413,12 +415,18 @@ class EacApplication {
                 this.Tracker.Generation += 1
                 generation := this.Tracker.Generation
             }
-            if StrLen(prefix) < this.Config.MinLength || !EacSuggestionEngine.ValidPrefix(prefix) {
+            wordPrefix := StrLen(prefix) >= this.Config.MinLength && EacSuggestionEngine.ValidPrefix(prefix)
+            date := EacDateTimeSuggestions.Describe(prefix)
+            if date && !EacDateTimeSuggestions.Matches(snapshot.Field, prefix)
+                date := false
+            if !wordPrefix && !date {
                 this.Hide()
                 return
             }
-            if this.ShownGeneration != this.Tracker.Generation {
-                items := this.Engine.Search(prefix)
+            if this.ShownGeneration != this.Tracker.Generation || (!!date != !!this.DateCandidate()) {
+                items := wordPrefix ? this.Engine.Search(prefix) : []
+                if date
+                    items := EacDateTimeSuggestions.Candidates(date, prefix, A_Now, items, this.Config.MaxCandidates)
                 if generation != this.Tracker.Generation
                     return
                 this.Items := items
@@ -620,9 +628,11 @@ class EacApplication {
             return false
         if binding.StyleOnly && !policy.ImeStyleKeys
             return false
-        if binding.Action = "number" && binding.Modifiers = 0
-            && (!this.Navigating || binding.Number > this.CandidateCount())
-            return false
+        if binding.Action = "number" && binding.Modifiers = 0 {
+            dateCandidate := this.DateCandidate()
+            if !this.Navigating || binding.Number > this.CandidateCount() || (dateCandidate && dateCandidate.TypedDate)
+                return false
+        }
         if binding.Vk = 9 && (binding.Modifiers & ~4) = 0 && !policy.ImeStyleKeys && !policy.Tab
             return false
         if binding.Vk = 13 && binding.Modifiers = 0
@@ -759,6 +769,11 @@ class EacApplication {
     ClearSelection() {
         this.Selected := 0, this.Navigating := false, this.Expanded := false
     }
+    DateCandidate() {
+        if !this.Items.Length || !IsObject(this.Items[1]) || !this.Items[1].HasOwnProp("DateToken")
+            return false
+        return this.Items[1]
+    }
     SelectedLearned() => this.Navigating && this.Selected >= 1 && this.Selected <= this.Items.Length
         && IsObject(this.Items[this.Selected]) && this.Items[this.Selected].HasOwnProp("Learned") && this.Items[this.Selected].Learned
 
@@ -833,6 +848,7 @@ class EacApplication {
         if this.Accepting && this.Selected < 1
             return false
         generation := this.Tracker.Generation
+        target := this.Target
         snapshot := this.Snapshot()
         prefix := this.Tracker.Word
         if !snapshot || !snapshot.Policy.Enabled || !this.Target || snapshot.Context.Key != this.Target.Context.Key
@@ -843,12 +859,26 @@ class EacApplication {
             this.Reset()
             return false
         }
-        word := EacSuggestionEngine.CompletionWord(this.Items[this.Selected], prefix)
-        if StrLower(SubStr(word, 1, StrLen(prefix))) != StrLower(prefix) {
-            this.Reset()
-            return false
+        item := this.Items[this.Selected]
+        dateEdit := item.HasOwnProp("DateToken")
+        replace := false
+        if dateEdit {
+            if !(item.DateToken == prefix) || target != this.Target || this.ShownGeneration != generation
+                || !EacDateTimeSuggestions.Matches(snapshot.Field, prefix)
+                || !EacFieldGuard.SamePosition(snapshot.Field, target.Field) {
+                this.Reset()
+                return false
+            }
+            replace := item.ReplaceToken
+            suffix := replace ? item.Word : SubStr(item.Word, StrLen(prefix) + 1)
+        } else {
+            word := EacSuggestionEngine.CompletionWord(item, prefix)
+            if StrLower(SubStr(word, 1, StrLen(prefix))) != StrLower(prefix) {
+                this.Reset()
+                return false
+            }
+            suffix := SubStr(word, StrLen(prefix) + 1)
         }
-        suffix := SubStr(word, StrLen(prefix) + 1)
         if suffix = ""
             return false
         verifiedIme := this.Ime.GetState(snapshot.Context)
@@ -860,20 +890,31 @@ class EacApplication {
         current := EacFieldGuard.Context()
         finalIme := this.Ime.GetState(snapshot.Context)
         if !current || current.Key != snapshot.Context.Key || !finalIme.Allowed
-            || finalIme.Key != snapshot.Ime.Key || generation != this.Tracker.Generation || !this.Visible {
+            || finalIme.Key != snapshot.Ime.Key || generation != this.Tracker.Generation || !this.Visible
+            || (dateEdit && (this.Target != target || this.Selected < 1 || this.Selected > this.Items.Length
+                || this.Items[this.Selected] != item)) {
             this.Reset()
             return false
         }
         this.Sending := true
-        this.Hide()
         try {
-            ; Never erase existing text or use the clipboard.
+            if !dateEdit
+                this.Hide()
             SendLevel 0
-            SendText suffix
-            this.Tracker.Word := prefix suffix
-            this.Tracker.Learned := true
-            this.Tracker.Generation += 1
-            this.Pending.Push(this.LearningTracker.Complete(suffix, prefix suffix, snapshot.Context.Key))
+            if replace
+                SendInput "{Backspace " StrLen(prefix) "}{Text}" suffix
+            else
+                SendText suffix
+            if dateEdit {
+                this.Hide()
+                this.Tracker.Reset()
+                this.LearningTracker.Reset(), this.Pending := []
+            } else {
+                this.Tracker.Word := prefix suffix
+                this.Tracker.Learned := true
+                this.Tracker.Generation += 1
+                this.Pending.Push(this.LearningTracker.Complete(suffix, prefix suffix, snapshot.Context.Key))
+            }
             this.CommitCount += 1
         } finally {
             this.Sending := false

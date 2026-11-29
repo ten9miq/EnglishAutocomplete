@@ -10,6 +10,7 @@ if FileExist(ResultFile)
     FileDelete ResultFile
 Checks := 0
 CaseOnly := A_Args.Length && A_Args[1] == "--case-only"
+DateTimeOnly := A_Args.Length && A_Args[1] == "--date-time-only"
 LearningBoundariesOnly := A_Args.Length && A_Args[1] == "--learning-boundaries-only"
 LearningOnly := LearningBoundariesOnly || (A_Args.Length && A_Args[1] == "--learning-only")
 PreviousWindow := WinExist("A")
@@ -63,6 +64,12 @@ if LearningOnly {
 if CaseOnly {
     RunCaseTests()
     Record("PASS exact_case_checks=" Checks " AHK=" A_AhkVersion)
+    Cleanup()
+    ExitApp 0
+}
+if DateTimeOnly {
+    RunDateTimeTests()
+    Record("PASS date_time_checks=" Checks " AHK=" A_AhkVersion)
     Cleanup()
     ExitApp 0
 }
@@ -264,6 +271,105 @@ RunCaseTests() {
     SetKeyDelay 18, 10
 }
 
+RunDateTimeTests() {
+    global App, TestEdit, Other
+    bindings := Map()
+    for binding in App.KeyBindings
+        bindings[StrLower(binding.Key)] := binding
+    Prepare()
+    EnterDateFixtureText("yes")
+    Assert(App.Visible && App.Selected = 0 && App.CandidateCount() = 5, "bare date alias starts with five unselected candidates")
+    Assert(App.Items[1].DateToken == "yes" && !App.Items[5].HasOwnProp("DateToken"), "four dates precede dictionary candidates")
+    Assert(!App.CanIntercept(bindings["enter"]), "unselected Enter belongs to the focused field")
+    Loop 5
+        App.Action(bindings["tab"])
+    Assert(App.Selected = 5 && App.CandidateCount() = 9, "selecting the dictionary row expands the list")
+    expected := App.Items[5].Word
+    CommitFixtureDate()
+    Assert(TestEdit.Value == expected, "dictionary row still inserts its suffix")
+
+    for pair in [["yes", ""], ["29", ""], ["10/5", ""], ["2024/2/29", "2024/2/29(木)"],
+        ["20261129", "20261129(日)"], [";dt", ""]] {
+        Prepare()
+        TestEdit.Value := " tail"
+        SendMessage 0xB1, 0, 0, TestEdit.Hwnd ; EM_SETSEL: type before the existing right boundary.
+        EnterDateFixtureText("prefix " pair[1])
+        Assert(App.Visible && App.Items[1].DateToken == pair[1], "native date preview " pair[1])
+        expected := pair[2] != "" ? pair[2] : App.Items[1].Word
+        App.Action(bindings["tab"])
+        CommitFixtureDate()
+        Assert(TestEdit.Value == "prefix " expected " tail", "date edit preserves neighboring text " pair[1])
+    }
+    Prepare()
+    EnterDateFixtureText("20261129")
+    App.Action(bindings["tab"])
+    Assert(!App.CanIntercept(bindings["1"]) && !App.CanIntercept(bindings["numpad1"]), "selected date never captures unmodified digits")
+    EnterDateFixtureText("1")
+    Assert(!App.Visible && TestEdit.Value == "202611291", "next digit is normal text and invalidates the date")
+    Prepare()
+    EnterDateFixtureText("1")
+    first := App.Items[1].Word
+    EnterDateFixtureText("0")
+    Assert(App.Visible && App.Items[1].Word != first, "second digit refreshes the current-month date")
+    EnterDateFixtureText("/")
+    Assert(!App.Visible, "unfinished slash date closes the popup")
+    EnterDateFixtureText("5")
+    Assert(App.Visible && InStr(App.Items[1].Word, "/10/05("), "month-day preview appears as soon as it is valid")
+    App.Selected := 1
+    Other.Focus()
+    Assert(!App.Commit() && TestEdit.Value == "10/5", "focus change cancels a dated edit")
+
+    Prepare()
+    EnterDateFixtureText(";d")
+    App.Action(bindings["tab"])
+    EnterDateFixtureText("t")
+    Assert(App.Visible && App.Items[1].DateToken == ";dt" && !App.Selected, "longer shortcut invalidates the prior selection")
+
+    for token in ["2026/02/29", "https://fixture/2024/02/29", "x/2024/02/29", "2024/02-29"] {
+        Prepare()
+        EnterDateFixtureText(token)
+        Assert(!App.Visible && TestEdit.Value == token, "native field refuses unsafe or invalid date " token)
+    }
+    Prepare()
+    TestEdit.Value := "(日)"
+    SendMessage 0xB1, 0, 0, TestEdit.Hwnd
+    EnterDateFixtureText("2024/02/29")
+    Assert(!App.Visible && TestEdit.Value == "2024/02/29(日)", "weekday already after the caret prevents a duplicate")
+
+    Prepare()
+    App.DateTestUia := true
+    EnterDateFixtureText("2024/02/29")
+    Assert(App.Visible && App.Target.Field.Provider = "UIA", "live UIA snapshot reaches date preview")
+    App.Action(bindings["tab"])
+    CommitFixtureDate()
+    Assert(TestEdit.Value == "2024/02/29(木)", "weekday is appended at the verified UIA caret")
+}
+
+EnterDateFixtureText(text) {
+    global App, FixtureGui, TestEdit
+    context := EacFieldGuard.Context()
+    Assert(context && context.Hwnd = FixtureGui.Hwnd && context.Focus = TestEdit.Hwnd, "model input only in the disposable field")
+    selection := SendMessage(0xB0, 0, 0, TestEdit.Hwnd) ; EM_GETSEL
+    at := selection & 0xFFFF
+    Assert(at = (selection >> 16), "fixture selection is collapsed")
+    ; Model the observation directly so other resident InputHooks cannot learn
+    ; from the synthetic input. Commit still sends real text at SendLevel 0.
+    original := TestEdit.Value
+    TestEdit.Value := SubStr(original, 1, at) text SubStr(original, at + 1)
+    at += StrLen(text)
+    SendMessage 0xB1, at, at, TestEdit.Hwnd
+    App.OnChar(0, text)
+    App.Refresh()
+}
+
+CommitFixtureDate() {
+    global App, FixtureGui, TestEdit
+    context := EacFieldGuard.Context()
+    Assert(context && context.Hwnd = FixtureGui.Hwnd && context.Focus = TestEdit.Hwnd, "disposable fixture still owns keyboard input")
+    Assert(App.Commit(), "verified candidate committed")
+    Sleep 100
+}
+
 RunLearningTests() {
     global App, Settings, TestEdit, Password, ReadOnlyEdit
     policy := Settings.Policy("AutoHotkey64.exe")
@@ -430,6 +536,7 @@ Fail(err, *) {
 
 class TestApplication extends EacApplication {
     Trace := []
+    DateTestUia := false
     Note(message) {
         this.Trace.Push(message)
         if this.Trace.Length > 30
@@ -441,6 +548,14 @@ class TestApplication extends EacApplication {
     }
     Snapshot() {
         result := super.Snapshot()
+        if result && this.DateTestUia {
+            field := EacUiaFieldProvider.Read(result.Context)
+            if !field {
+                this.SafetyReason := EacFieldGuard.LastReason
+                return false
+            }
+            result.Field := field
+        }
         if result && this.Tracker.Word != "" && !EacFieldGuard.Matches(result.Field, this.Tracker.Word)
             this.Note("mismatch word=" this.Tracker.Word " before=" result.Field.Before " pos=" result.Field.Position)
         return result

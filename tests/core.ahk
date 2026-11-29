@@ -1,4 +1,4 @@
-﻿#Requires AutoHotkey v2.0+
+#Requires AutoHotkey v2.0+
 #SingleInstance Off
 #Include ..\Lib\All.ahk
 
@@ -168,6 +168,7 @@ for pair in [["confi","confi"],["conf","confi"],["confi","conf"],["Compu","icomp
     ["user@confi","iconfi"],["https://confi","iconfi"],["user_confi","iconfi"],["3confi","iconfi"]]
     Assert(EacFieldGuard.ObservedSuffix({Before:pair[1],After:""},pair[2]) == "", "unverified/stale/corrected/unsafe suffix refused " pair[1])
 Assert(EacFieldGuard.ObservedSuffix({Before:"confi",After:"d"},"iconfi") == "", "real text to the right still refuses mid-word completion")
+CheckDateTime()
 Assert(Settings.Policy("excel.exe").Enabled && Settings.Policy("excel.exe").Keys, "Excel safe fields can complete without app opt-in")
 Assert(Settings.Policy("code.exe").Enabled && Settings.Policy("code.exe").Keys, "VS Code safe fields can complete without app opt-in")
 Assert(Settings.Policy("unknown.exe").Enabled && Settings.Policy("unknown.exe").Learning, "unknown app can complete and learn in verified safe fields")
@@ -238,6 +239,69 @@ Personal.Db.Close()
 Engine.Db.Close()
 FileDelete Fixture
 ExitApp 0
+
+CheckDateTime() {
+    global Engine
+    stamp := "20261129143508"
+    dayFormats := ["2026/11/29(日)", "2026-11-29", "20261129", "2026年11月29日"]
+    for entry in [["today", dayFormats], [";d", dayFormats], [";t", ["14:35", "14:35:08"]],
+        ["now", ["14:35", "2026-11-29 14:35", "2026/11/29(日) 14:35", "20261129_1435"]],
+        [";dt", ["2026-11-29 14:35", "2026/11/29(日) 14:35", "20261129_1435", "2026-11-29_14-35"]]] {
+        items := DateItems(entry[1], stamp)
+        Assert(items.Length = entry[2].Length, "date format count " entry[1])
+        for n, expected in entry[2]
+            Assert(items[n].Word == expected && items[n].ReplaceToken && !items[n].Learned, "date format " entry[1] " " n)
+    }
+    for token in ["tom", "tomorrow"]
+        Assert(DateItems(token, "20261231235959")[1].Word == "2027/01/01(金)", "tomorrow across year " token)
+    for token in ["yes", "yesterday"]
+        Assert(DateItems(token, "20240301000001")[1].Word == "2024/02/29(木)", "yesterday across leap month " token)
+    for entry in [["1", "2026/11/01(日)"], ["10", "2026/11/10(火)"], ["29", "2026/11/29(日)"],
+        ["10/5", "2026/10/05(月)"], ["2026-1-5", "2026-1-5(月)", false],
+        ["2024/2/29", "2024/2/29(木)", false], ["20261129", "20261129(日)", false]] {
+        item := DateItems(entry[1], stamp)[1]
+        Assert(item.Word == entry[2] && item.TypedDate && !item.Learned
+            && item.ReplaceToken = (entry.Length = 2), "typed date " entry[1])
+    }
+    for token in ["0", "32", "31", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
+        "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", ";D", ";date"]
+        Assert(!DateItems(token, stamp).Length, "invalid or incomplete date " token)
+    Assert(DateItems("2/29", "20240229143508")[1].Word == "2024/02/29(木)", "short leap day valid this year")
+    words := Engine.Search("yes")
+    Assert(words.Length >= 5, "dictionary candidates exist for yes")
+    for limit in [1, 2, 3, 4, 5, 9] {
+        dates := DateItems("yes", stamp, words, limit)
+        Assert(dates.Length = limit && dates[1].Word == "2026/11/28(土)", "date first with candidate limit " limit)
+        if limit > 1 {
+            next := Min(limit - 1, 4) + 1
+            Assert(dates[next] = words[1], "reserved dictionary rank with candidate limit " limit)
+            for index, item in words {
+                if next + index - 1 > limit
+                    break
+                Assert(dates[next + index - 1] = item, "remaining dictionary order with candidate limit " limit)
+            }
+        }
+    }
+    Assert(EacDateTimeSuggestions.Matches({Before: "date 29", After: " "}, "29"), "date matches independent token")
+    for field in [{Before: "https://example/29", After: ""}, {Before: "prefix;29", After: ""},
+        {Before: "2026/11/29", After: "("}, {Before: "2026/11/29", After: "（"},
+        {Before: "29", After: "1"}, {Before: "29", After: "/"}]
+        Assert(!EacDateTimeSuggestions.Matches(field, field.Before = "2026/11/29" ? field.Before : "29"),
+            "date refuses adjoining text " field.Before field.After)
+    tracker := EacInputTracker()
+    tracker.Feed(";d", "date")
+    Assert(tracker.Word == ";d", "dedicated date shortcut is tracked")
+    tracker.Feed("t", "date")
+    Assert(tracker.Word == ";dt", "longer dedicated shortcut keeps the entire token")
+    tracker.Reset()
+    tracker.Feed("text;d", "date")
+    Assert(tracker.Blocked, "semicolon in an existing word does not start the shortcut")
+}
+
+DateItems(token, stamp, words := unset, limit := 9) {
+    date := EacDateTimeSuggestions.Describe(token)
+    return date ? EacDateTimeSuggestions.Candidates(date, token, stamp, words ?? [], limit) : []
+}
 
 Assert(condition, description) {
     global Checks

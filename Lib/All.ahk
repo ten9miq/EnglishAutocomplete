@@ -11,6 +11,7 @@
 #Include CaretProvider.ahk
 #Include UserDictionary.ahk
 #Include SuggestionEngine.ahk
+#Include DateTimeSuggestions.ahk
 #Include InputTracker.ahk
 #Include SuggestionGui.ahk
 #Include Application.ahk

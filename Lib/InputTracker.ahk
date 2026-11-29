@@ -24,7 +24,8 @@ class EacInputTracker {
                 this.Word := "", this.Learned := false, this.Blocked := false
             } else if !this.Blocked {
                 this.Word .= character
-                if StrLen(this.Word) > 64 || RegExMatch(character, "[^A-Za-z0-9_'.@:/+?=&#%!-]") {
+                if StrLen(this.Word) > 64
+                    || (this.Word != ";" && RegExMatch(character, "[^A-Za-z0-9_'.@:/+?=&#%!-]")) {
                     this.Word := "", this.Blocked := true
                 }
             }
