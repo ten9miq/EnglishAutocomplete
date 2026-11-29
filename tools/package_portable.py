@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOP = ("EnglishAutocomplete.ahk", "ManageDictionary.ahk", "settings.default.ini",
-       "README.md", "LICENSE", "LICENSES.md", "AGENTS.md")
+       "README.md", "LICENSE", "LICENSES.md", "AGENTS.md", "assets/english-autocomplete.ico")
 EXCLUDE = {"sources", "results", "__pycache__", "dist", "user"}
 
 
@@ -29,6 +29,7 @@ def package(destination=None):
     with zipfile.ZipFile(destination) as archive:
         assert archive.testzip() is None
         assert "EnglishAutocomplete/data/dictionary.db" in archive.namelist()
+        assert "EnglishAutocomplete/assets/english-autocomplete.ico" in archive.namelist()
         assert "EnglishAutocomplete/tools/hang_watch.ps1" in archive.namelist()
         assert "EnglishAutocomplete/tools/HangObserver.cs" in archive.namelist()
         assert not any("/user/" in name or "/sources/" in name or "/results/" in name for name in archive.namelist())

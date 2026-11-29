@@ -33,7 +33,8 @@ try {
         "`n入力欄の判定: " (EacApp.HasOwnProp("SafetyReason") ? EacApp.SafetyReason : "待機")
         "`n" EacApp.Fault "`nハング診断: " EacWatch.Status "`n起動初期化: " EacInitMs " ms"))
     A_TrayMenu.Add("終了", (*) => ExitApp())
-    A_IconTip := "EnglishAutocomplete: Ctrl+Alt+Space で確定"
+    A_IconTip := "英単語の入力補完（Ctrl+Alt+Spaceで確定）"
+    try TraySetIcon(A_ScriptDir "\assets\english-autocomplete.ico")
     Persistent
     EacRuntime.Write("ready")
 } catch as err {
@@ -48,7 +49,7 @@ EacToggle() {
     EacSettings.Enabled := !EacSettings.Enabled
     EacRuntime.Write("toggle", "enabled=" EacSettings.Enabled)
     EacApp.Reset()
-    A_IconTip := "EnglishAutocomplete: " (EacSettings.Enabled ? "有効" : "無効")
+    A_IconTip := "英単語の入力補完（" (EacSettings.Enabled ? "有効" : "無効") "）"
 }
 
 EacRegister() {
