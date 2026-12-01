@@ -332,6 +332,36 @@ RunDateTimeTests() {
     Assert(TestEdit.Value == "既存" expected "）", "direct selection inserts the compact format in the fixture")
 
     Prepare()
+    TypeFixture("/")
+    Assert(!App.Visible && App.Tracker.DateRun == "/", "the slash alone is tracked without suggestions")
+    SendFixture("{Left}{Right}")
+    Sleep 100
+    Assert(App.Tracker.DateRun = "" && TestEdit.Value == "/", "cursor movement resets the observed slash")
+    TypeFixture("3")
+    Assert(App.Tracker.DateRun == "3" && App.Visible && App.Items[1].DateToken == "/3",
+        "typing after a previously entered slash restores the full date token")
+    expected := App.Items[1].Word
+    Assert(App.CanIntercept(bindings["tab"]), "restored slash date can be selected")
+    App.Action(bindings["tab"])
+    CommitFixtureDate()
+    Assert(TestEdit.Value == expected, "restored slash date replaces the slash and its day")
+
+    for entry in [["（", "/0", "）", "/03"], ["予定：", "11/", "。", "11/3"]] {
+        Prepare()
+        TestEdit.Value := entry[1] entry[2] entry[3]
+        at := StrLen(entry[1] entry[2])
+        SendMessage 0xB1, at, at, TestEdit.Hwnd
+        EnterDateFixtureText("3")
+        Assert(App.Visible && App.Items[1].DateToken == entry[4], "restored date keeps its entire preceding part")
+        if entry[2] == "11/"
+            Assert(InStr(App.Items[1].Word, "/11/03("), "restored month-day uses the entered month")
+        expected := App.Items[1].Word
+        App.Action(bindings["tab"])
+        CommitFixtureDate()
+        Assert(TestEdit.Value == entry[1] expected entry[3], "restored date preserves the text around it")
+    }
+
+    Prepare()
     EnterDateFixtureText("20261129")
     App.Action(bindings["tab"])
     Assert(!App.CanIntercept(bindings["1"]) && !App.CanIntercept(bindings["numpad1"]), "selected date never captures unmodified digits")
@@ -362,6 +392,13 @@ RunDateTimeTests() {
         EnterDateFixtureText(token)
         Assert(!App.Visible && TestEdit.Value == token, "native field refuses unsafe or invalid date " token)
     }
+    for prefix in ["https://fixture/", "C:/", "nested/folder/", "12:", "abc", "2026/11-", "13/", "1234567890"] {
+        Prepare()
+        TestEdit.Value := prefix
+        SendMessage 0xB1, StrLen(prefix), StrLen(prefix), TestEdit.Hwnd
+        EnterDateFixtureText("3")
+        Assert(!App.Visible && TestEdit.Value == prefix "3", "restoring a date retains guards for " prefix)
+    }
     Prepare()
     TestEdit.Value := "(日)"
     SendMessage 0xB1, 0, 0, TestEdit.Hwnd
@@ -382,6 +419,63 @@ RunDateTimeTests() {
     App.Action(bindings["tab"])
     CommitFixtureDate()
     Assert(TestEdit.Value == "2024/02/29(木)", "weekday is appended at the verified UIA caret")
+
+    Prepare()
+    TypeFixture("/3")
+    Assert(App.Visible && App.Target.Field.Provider = "UIA", "UIA preview before backspace")
+    App.Action(bindings["tab"])
+    SendFixture("{BS}")
+    Sleep 150
+    Assert(!App.Visible && !App.Selected && TestEdit.Value == "/", "backspace clears an already selected date")
+    TypeFixture("3")
+    Assert(App.Visible && App.Items[1].DateToken == "/3", "UIA preview returns when the deleted digit is retyped")
+    SendFixture("{BS 2}")
+    TypeFixture("/3")
+    Assert(App.Visible && App.Items[1].DateToken == "/3" && TestEdit.Value == "/3",
+        "UIA preview returns when the whole date is immediately retyped")
+
+    TypeFixture("x")
+    Assert(!App.Visible && TestEdit.Value == "/3x", "non-date character hides the date preview")
+    SendFixture("{BS}")
+    Sleep 150
+    Assert(App.Visible && App.Items[1].DateToken == "/3" && TestEdit.Value == "/3",
+        "UIA preview returns when backspace removes a non-date character")
+    expected := App.Items[1].Word
+    App.Action(bindings["tab"])
+    CommitFixtureDate()
+    Assert(TestEdit.Value == expected, "restored UIA date is committed after backspace")
+
+    Prepare()
+    TypeFixture("abc/3x")
+    SendFixture("{BS}")
+    Sleep 150
+    Assert(App.Tracker.DateRun == "/3" && App.Visible && App.Items[1].DateToken == "/3",
+        "removing adjoining non-date text restores the trigger after a label")
+    expected := App.Items[1].Word
+    App.Action(bindings["tab"])
+    CommitFixtureDate()
+    Assert(TestEdit.Value == "abc" expected, "restored date leaves the label intact")
+
+    for entry in [["https://fixture/3x", "https://fixture/3x"], ["/3x", "/4x"]] {
+        Prepare()
+        TypeFixture(entry[1])
+        if entry[1] != entry[2] {
+            TestEdit.Value := entry[2]
+            SendMessage 0xB1, StrLen(entry[2]), StrLen(entry[2]), TestEdit.Hwnd
+        }
+        SendFixture("{BS}")
+        Sleep 150
+        Assert(!App.Visible && TestEdit.Value == SubStr(entry[2], 1, -1),
+            "backspace does not restore a date in a path or after actual text changes")
+    }
+
+    Prepare()
+    TestEdit.Value := "/3x "
+    SendMessage 0xB1, 4, 4, TestEdit.Hwnd
+    TypeFixture("/3x")
+    SendFixture("{Home}{Right 3}{BS}")
+    Sleep 150
+    Assert(!App.Visible && TestEdit.Value == "/3 /3x", "moving the caret clears date history before backspace")
 }
 
 EnterDateFixtureText(text) {

@@ -27,6 +27,15 @@ class EacDateTimeSuggestions {
         return false
     }
 
+    static ObservedTypedToken(field, observed) {
+        if !field || observed = "" || !RegExMatch(field.Before, "[0-9/-]+\z", &run)
+            return ""
+        ; Navigation can clear the input hook's prefix. Accept only the whole
+        ; run ending in the exact observed text, then apply the date guards.
+        token := run[0]
+        return SubStr(token, -StrLen(observed)) == observed ? token : ""
+    }
+
     static Matches(field, token, typed) {
         if typed
             return this.MatchesTyped(field, token)

@@ -90,7 +90,7 @@ class EacApplication {
         ; HotIf must gate activation, not just return early from the handler:
         ; every unconditional wheel callback counts toward A_MaxHotkeysPerInterval.
         ; Only cached state is inspected; no focus, IME, SQL, or app-text queries.
-        return this.Visible || this.Tracker.Word != "" || this.Tracker.DateRun != "" || this.Tracker.Blocked
+        return this.Visible || this.Tracker.Word != "" || this.Tracker.DateTail != "" || this.Tracker.Blocked
             || this.Pending.Length || this.ExcelStart
     }
 
@@ -418,15 +418,18 @@ class EacApplication {
             }
             wordPrefix := StrLen(prefix) >= this.Config.MinLength && EacSuggestionEngine.ValidPrefix(prefix)
             numericDate := this.Tracker.DateRun != ""
-            dateToken := numericDate ? this.Tracker.DateRun : prefix
+            dateToken := numericDate ? EacDateTimeSuggestions.ObservedTypedToken(snapshot.Field, this.Tracker.DateRun) : prefix
             date := EacDateTimeSuggestions.Describe(dateToken)
-            if date && !EacDateTimeSuggestions.Matches(snapshot.Field, dateToken, numericDate)
+            if date && ((date.Kind = "Typed") != numericDate
+                || !EacDateTimeSuggestions.Matches(snapshot.Field, dateToken, numericDate))
                 date := false
             if !wordPrefix && !date {
                 this.Hide()
                 return
             }
-            if this.ShownGeneration != this.Tracker.Generation || (!!date != !!this.DateCandidate()) {
+            shownDate := this.DateCandidate()
+            if this.ShownGeneration != this.Tracker.Generation
+                || !((date ? dateToken : "") == (shownDate ? shownDate.DateToken : "")) {
                 items := wordPrefix ? this.Engine.Search(prefix) : []
                 if date
                     items := EacDateTimeSuggestions.Candidates(date, dateToken, A_Now, items, this.Config.MaxCandidates)
@@ -781,7 +784,7 @@ class EacApplication {
     }
 
     DateInputMatches(field, item) {
-        observed := item.TypedDate ? this.Tracker.DateRun : this.Tracker.Word
+        observed := item.TypedDate ? EacDateTimeSuggestions.ObservedTypedToken(field, this.Tracker.DateRun) : this.Tracker.Word
         return item.DateToken == observed && EacDateTimeSuggestions.Matches(field, observed, item.TypedDate)
     }
     SelectedLearned() => this.Navigating && this.Selected >= 1 && this.Selected <= this.Items.Length

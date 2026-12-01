@@ -30,6 +30,12 @@ App.Reset(), App.ExcelStart := {Tick: 1}
 Assert(App.CanWatchMouse(), "pending Excel editor transition is cancelled by mouse action")
 App.Reset()
 Assert(!App.CanWatchMouse(), "reset clears all mouse-watch reasons")
+App.Tracker.Feed(" ", "fixture")
+Assert(!App.CanWatchMouse(), "space without numeric history does not activate mouse hotkeys")
+App.Tracker.Feed("/3 ", "fixture")
+Assert(App.Tracker.DateRun = "" && App.CanWatchMouse(), "mouse invalidates hidden date history after a space")
+App.Reset()
+Assert(!App.CanWatchMouse(), "mouse invalidation clears date history")
 
 ; Inspect the actual registered variants without sending OS input.
 App.InstallMouse()

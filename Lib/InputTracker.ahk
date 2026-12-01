@@ -3,24 +3,26 @@
 class EacInputTracker {
     Word := ""
     DateRun := ""
+    DateTail := ""
     ContextKey := ""
     Generation := 0
     Learned := false
     Blocked := false
 
     Reset() {
-        this.Word := "", this.DateRun := "", this.ContextKey := "", this.Learned := false, this.Blocked := false
+        this.Word := "", this.DateRun := "", this.DateTail := ""
+        this.ContextKey := "", this.Learned := false, this.Blocked := false
         this.Generation += 1
     }
 
     Feed(text, contextKey) {
         if this.ContextKey != contextKey
             this.Reset(), this.ContextKey := contextKey
+        ; Preserve deletion distances without retaining the surrounding text.
+        this.SetDateTail(SubStr(this.DateTail RegExReplace(text, "[^0-9/-]", " "), -64))
         completed := []
         loop parse text {
             character := A_LoopField
-            ; Keep one character beyond the longest supported numeric date.
-            this.DateRun := RegExMatch(character, "^[0-9/-]$") ? SubStr(this.DateRun character, -11) : ""
             if RegExMatch(character, "\s") {
                 if this.Word != "" && !this.Blocked && !this.Learned
                     completed.Push(this.Word)
@@ -38,13 +40,15 @@ class EacInputTracker {
     }
 
     Backspace() {
-        if this.DateRun != ""
-            this.DateRun := SubStr(this.DateRun, 1, StrLen(this.DateRun) - 1)
+        this.SetDateTail(SubStr(this.DateTail, 1, -1))
         if this.Blocked || this.Word = "" {
-            if this.DateRun != ""
-                this.Generation += 1
-            else
+            if this.DateTail = "" {
                 this.Reset()
+                return
+            }
+            if this.DateRun = ""
+                this.Word := "", this.Learned := false, this.Blocked := false
+            this.Generation += 1
             return
         }
         this.Word := SubStr(this.Word, 1, StrLen(this.Word) - 1)
@@ -52,6 +56,12 @@ class EacInputTracker {
         this.Generation += 1
         ; The application must verify this shortened prefix against real text
         ; before showing it. Custom deletion/selection changes fail that check.
+    }
+
+    SetDateTail(tail) {
+        this.DateTail := LTrim(tail, " ")
+        ; Keep one character beyond the longest supported numeric date.
+        this.DateRun := RegExMatch(tail, "[0-9/-]{1,11}\z", &run) ? run[0] : ""
     }
 }
 

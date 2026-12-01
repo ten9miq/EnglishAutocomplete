@@ -319,6 +319,15 @@ CheckDateTime() {
             "numeric date refuses adjoining text " entry[1] entry[2])
     Assert(!EacDateTimeSuggestions.Matches({Before: "（today", After: "）"}, "today", false),
         "relative date requires an independent token")
+    Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "（/03", After: "）"}, "3") == "/03",
+        "a numeric suffix can restore the preceding slash and zero")
+    Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "11/3", After: ""}, "3") == "11/3",
+        "a numeric suffix restores the month rather than falling back to the day")
+    Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "2026/11-3", After: ""}, "3") == "2026/11-3",
+        "restoration keeps the full invalid run for date validation")
+    Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "/3", After: ""}, "4") == ""
+        && EacDateTimeSuggestions.ObservedTypedToken({Before: "/3", After: ""}, "") == "",
+        "restoration requires matching observed text")
     tracker := EacInputTracker()
     tracker.Feed(";d", "date")
     Assert(tracker.Word == ";d", "dedicated date shortcut is tracked")
@@ -338,6 +347,15 @@ CheckDateTime() {
         "long numeric runs cannot become short dates")
     tracker.Feed("/3", "different context")
     Assert(tracker.DateRun == "/3", "numeric tracking resets on a context change")
+    tracker.Feed("x ", "different context")
+    Assert(tracker.DateRun = "", "non-date characters hide the numeric run")
+    tracker.Backspace()
+    Assert(tracker.DateRun = "", "deleting only a separator does not restore an obscured date")
+    tracker.Backspace()
+    Assert(tracker.DateRun == "/3", "deleting the rest of the suffix restores the observed numeric run")
+    tracker.Feed("x", "new context")
+    tracker.Backspace()
+    Assert(tracker.DateRun = "", "backspace cannot recover date observations from a different context")
 }
 
 DateItems(token, stamp, words := unset, limit := 9) {
