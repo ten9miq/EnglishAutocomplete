@@ -198,7 +198,7 @@ class LearningApp extends EacApplication {
     }
     CurrentContext() => {Hwnd:0,Focus:0,Key:this.ContextKey}
     Modifiers() => 0
-    Snapshot() => {Context:this.CurrentContext(),Policy:this.Policy,
+    Snapshot(&retryTarget := false) => {Context:this.CurrentContext(),Policy:this.Policy,
         Field:{Before:SubStr(this.Before,-128),After:this.After}}
 }
 class LearningGui {

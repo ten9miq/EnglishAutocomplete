@@ -383,6 +383,35 @@ TestStructuralRead() {
     StructuralFixture(), api.Caret := api.FieldEnd(), api.Failure := "Value"
     Rejected("EOF Value unavailable", "UIAUnavailable")
 
+    for step in ["Text", "Value"] {
+        StructuralFixture("/3"), api.Caret := api.FieldEnd(), api.Failure := step
+        api.FailureHresult := -2147220991
+        Assert(!EacUiaFieldProvider.Read(api.Native, &retryTarget) && EacFieldGuard.LastReason = "TextChanged",
+            "fresh element-unavailable can retry stage nine " step)
+        Assert(retryTarget && retryTarget.Identity == api.Element.Id && retryTarget.Context = api.Native
+            && !retryTarget.HasOwnProp("Before") && !api.OutsideTextCalls,
+            "failed input read preserves only the verified identity")
+        api.Failure := ""
+        field := EacUiaFieldProvider.Read(api.Native, &retryTarget)
+        Assert(field && field.Before == "/3" && field.Identity == api.Element.Id && !retryTarget,
+            "a fresh scoped read re-proves the complete date " step)
+    }
+    StructuralFixture("/3"), api.Caret := api.FieldEnd(), api.Failure := "Value", api.FailureHresult := -2147467259
+    EacUia.LastHresult := -2147220991
+    Assert(!EacUiaFieldProvider.Read(api.Native, &retryTarget) && EacFieldGuard.LastReason = "UIAUnavailable" && !retryTarget,
+        "a different HRESULT cannot reuse a cached element-unavailable error")
+    EacUia.LastHresult := 0
+    StructuralFixture("/3"), api.Caret := api.FieldEnd(), api.Failure := "Identity", api.FailureHresult := -2147220991
+    Assert(!EacUiaFieldProvider.Read(api.Native, &retryTarget) && EacFieldGuard.LastReason = "UIAUnavailable" && !retryTarget,
+        "element-unavailable before successful identity does not preserve input")
+    StructuralFixture("/3"), api.Caret := api.FieldEnd(), api.Failure := "Value", api.FailureHresult := -2147220991
+    api.CurrentNative := {Key: "other"}
+    Assert(!EacUiaFieldProvider.Read(api.Native, &retryTarget) && EacFieldGuard.LastReason = "FocusChanged" && !retryTarget,
+        "element-unavailable after a native focus change does not preserve input")
+    StructuralFixture("/3"), api.Props[30008] := false
+    Assert(!EacUiaFieldProvider.Read(api.Native, &retryTarget) && EacFieldGuard.LastReason = "UIAUnsafeField" && !retryTarget,
+        "unsafe input never grants scoped retry")
+
     StructuralFixture(Repeat("x", 200)), api.Caret := api.FieldEnd()
     field := EacUiaFieldProvider.Read(api.Native)
     Assert(field && StrLen(field.Before) = 128 && api.ReadRanges[3].End - api.ReadRanges[3].Start = 200,
@@ -438,6 +467,15 @@ TestDocumentRead() {
     Assert(!api.ValueCalls && api.TextLimits = "129,2,129,2,", "Document needs no ValuePattern or full document text")
     Assert(api.RangeChecks >= 7 && api.DocumentReadOnlyCalls = 2, "Document containment and editability rechecked")
     Assert(EacUiaFieldProvider.IsFocused(field, api.Native), "editable Document focus keepalive")
+    api.Reset(), api.Props[30003] := 50030, api.Content := "/3", api.Caret := 2, api.StaleDocument := true
+    Rejected("collapsed caret after replacement can arrive before the second new Document bound", "TextChanged", true)
+    Assert(api.DocumentCalls = 2 && !api.ValueCalls, "stale Document bounds are reacquired without reading other text")
+    api.StaleDocument := false
+    field := EacUiaFieldProvider.Read(api.Native)
+    Assert(field && field.Before == "/3" && field.After == "", "the same writable Document can expose the replacement later")
+    api.Reset(), api.Props[30003] := 50030, api.Content := "/3", api.Caret := 2, api.StaleDocument := true
+    api.DocumentReadOnly := true
+    Rejected("readonly Document is still rejected with inconsistent bounds", "UIAReadOnlyOrRange", true)
     for pair in [["DocumentReadOnly", "UIAReadOnlyOrRange"], ["SelectionReadOnly", "UIAReadOnlyOrRange"],
         ["LeftReadOnly", "UIARange"], ["RightReadOnly", "UIARange"], ["UnknownReadOnly", "UIAUnavailable"]] {
         api.Reset(), api.Props[30003] := 50030, api.%pair[1]% := true
@@ -852,6 +890,7 @@ class ExcelFocusApi extends EacUia {
 class UiaTestApi extends EacUia {
     static Reset() {
         this.Deadline := 0, this.Failure := "", this.BeginCalls := 0
+        this.FailureHresult := 0
         this.FocusCalls := 0, this.TextCalls := 0, this.SelectionCalls := 0, this.CloneCalls := 0
         this.DocumentCalls := 0, this.RangeChecks := 0, this.ValueCalls := 0, this.OutsideTextCalls := 0
         this.RejectedTrials := 0, this.DocumentReadOnlyCalls := 0, this.ReadRanges := []
@@ -881,7 +920,7 @@ class UiaTestApi extends EacUia {
     }
     static FailAt(stage) {
         if this.Failure = stage
-            throw Error("mock RPC " stage)
+            throw Error("mock RPC " stage, -1, this.FailureHresult)
     }
     static Begin() {
         this.BeginCalls += 1

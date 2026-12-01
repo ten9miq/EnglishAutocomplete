@@ -138,6 +138,65 @@ Assert(App.Tracker.Word == "" && !App.Visible, "known readonly field still reset
 App.Begin(), App.Readable := false, App.ReadFailure := "TextChanged", App.Refresh()
 App.ContextKey := "other", App.Readable := true, App.Refresh()
 Assert(App.Tracker.Word == "" && !App.Visible, "focus change cannot inherit retry text")
+
+App.Begin(), App.Reset(), App.Readable := false, App.ReadFailure := "TextChanged"
+App.OnChar(0, "/"), App.Refresh()
+Assert(App.Tracker.DateRun == "/" && !App.Visible, "a stale selection does not discard the first date key")
+App.OnChar(0, "3"), App.Refresh()
+generation := App.Tracker.Generation
+Assert(App.Tracker.DateRun == "/3" && !App.Visible && !App.CanIntercept(tab) && !App.CanIntercept(enter),
+    "stale Document bounds keep the date observation without taking candidate keys")
+App.Before := "/3", App.Readable := true, App.Refresh()
+Assert(App.Visible && App.Items[1].DateToken == "/3" && App.ShownGeneration = generation,
+    "fresh Document bounds restore the date for that input generation")
+for changed in ["timeout", "focus", "ime", "unknown ime", "input"] {
+    App.Begin(), App.Reset(), App.Readable := false, App.ReadFailure := "TextChanged"
+    App.OnChar(0, "/3"), App.Refresh()
+    App.Before := "/3", App.Readable := true
+    switch changed {
+        case "timeout": App.Readable := false, App.TextRetryAt -= 351
+        case "focus": App.ContextKey := "other"
+        case "ime": App.Ime.Allowed := false, App.ReadFailure := "NativeIMEPriority"
+        case "unknown ime": App.Ime.Allowed := false, App.ReadFailure := "UnknownIME"
+        case "input": App.OnChar(0, " ")
+    }
+    App.Refresh()
+    Assert(!App.Visible && !App.CanIntercept(tab) && !App.CanIntercept(enter),
+        "date retry cannot restore a candidate after " changed)
+    if changed != "unknown ime"
+        Assert(App.Tracker.DateRun = "", "obsolete date observation discarded after " changed)
+}
+
+App.Begin(), App.Reset(), App.Readable := false, App.ReadFailure := "TextChanged", App.RetryIdentity := "editor"
+App.OnChar(0, "/"), App.Refresh()
+Assert(App.TextRetryTarget.Identity == "editor" && App.Tracker.DateRun == "/" && !App.Visible,
+    "a transient UIA range failure keeps the slash for the same editor")
+App.OnChar(0, "3"), App.Before := "/3", App.Refresh()
+Assert(App.Tracker.DateRun == "/3" && !App.CanIntercept(tab) && !App.CanIntercept(enter),
+    "a retry tracks further input but offers no keys before a validated snapshot")
+App.Readable := true, App.Refresh()
+Assert(App.Visible && !App.TextRetryTarget && App.Items[1].DateToken == "/3",
+    "an independently verified read of the same editor restores the date")
+for changed in ["window", "editor", "different failed editor", "unsafe", "timeout"] {
+    App.Begin(), App.Reset(), App.Readable := false, App.ReadFailure := "TextChanged", App.RetryIdentity := "editor"
+    App.OnChar(0, "/3"), App.Refresh()
+    App.Before := "/3"
+    switch changed {
+        case "window": App.ContextKey := "other", App.Readable := true
+        case "editor": App.FieldIdentity := "other", App.Readable := true
+        case "different failed editor": App.RetryIdentity := "other"
+        case "unsafe": App.ReadFailure := "UIAUnsafeField", App.RetryIdentity := ""
+        case "timeout": App.TextRetryAt -= 351
+    }
+    App.Refresh()
+    Assert(!App.Visible && !App.TextRetryTarget && App.Tracker.DateRun = "",
+        "scoped retry clears its observation after " changed)
+    reads := App.SnapshotCalls
+    Loop 10
+        App.Tick()
+    Assert(App.SnapshotCalls = reads, "periodic reads do not increase after retry stops")
+}
+
 FileAppend "PASS continuation_checks=" Checks " AHK=" A_AhkVersion "`n", "*"
 Cleanup()
 ExitApp 0
@@ -173,8 +232,9 @@ Cleanup(*) {
         DirDelete Fixture
 }
 class ContinuationApp extends EacApplication {
+    SnapshotCalls := 0
     __New() {
-        this.Config := {Enabled: true, InitialCandidates: 5, MinLength: 2, DebounceMs: 30,
+        this.Config := {Enabled: true, InitialCandidates: 5, MaxCandidates: 9, MinLength: 2, DebounceMs: 30,
             AcceptKey: "^!Space", NextKey: "Tab", PreviousKey: "^!Up", CancelKey: "Esc", DirectModifier: "^!"}
         this.Tracker := EacInputTracker(), this.Gui := ContinuationGui(), this.Engine := ContinuationEngine()
         this.Ime := ContinuationIme()
@@ -186,6 +246,7 @@ class ContinuationApp extends EacApplication {
         this.ChangeDuringFocus := false
         this.ContextKey := "fixture", this.Focused := true, this.Readable := true
         this.ReadFailure := "Field"
+        this.FieldIdentity := "editor", this.RetryIdentity := ""
         this.Ime.Allowed := true
         this.Policy := {Enabled: true, Keys: true, ImeStyleKeys: true, Tab: false, Enter: false, Learning: false}
         this.Reset(), this.ReleaseEnter()
@@ -195,14 +256,18 @@ class ContinuationApp extends EacApplication {
         this.Refresh()
     }
     CurrentContext() => {Key: this.ContextKey, Hwnd: 1, Focus: 2}
-    Snapshot() {
+    Snapshot(&retryTarget := false) {
+        retryTarget := false
+        this.SnapshotCalls += 1
         if !this.Readable || !this.Focused || !this.Ime.Allowed {
             this.SafetyReason := this.ReadFailure
+            if this.RetryIdentity != ""
+                retryTarget := {Context: this.CurrentContext(), Identity: this.RetryIdentity, Provider: "UIA"}
             return false
         }
         context := this.CurrentContext()
         return {Context: context, Policy: this.Policy, Ime: this.Ime.GetState(context),
-            Field: {Before: this.Before, After: "", Identity: "editor", Provider: "UIA", Anchor: {Found: true}}}
+            Field: {Before: this.Before, After: "", Identity: this.FieldIdentity, Provider: "UIA", Anchor: {Found: true}}}
     }
     FocusedTarget(field, context) {
         if this.ChangeDuringFocus

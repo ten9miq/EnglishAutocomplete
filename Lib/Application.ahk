@@ -19,6 +19,7 @@ class EacApplication {
     ReconcileCount := 0
     ExcelStart := false
     TextRetryAt := 0
+    TextRetryTarget := false
     Accepting := false
     AcceptScopeKey := ""
     EnterLatched := false
@@ -118,6 +119,7 @@ class EacApplication {
         this.NavigationPending := false, this.QueuedNavigation := [], this.QueuedAccept := false
         this.InputModifierMask := 0
         this.ExcelStart := false
+        this.TextRetryTarget := false
         this.ClearSelection()
         this.Visible := false
         this.Gui.Hide()
@@ -170,6 +172,8 @@ class EacApplication {
             this.Reset()
             return
         }
+        if this.TextRetryTarget && context.Key != this.TextRetryTarget.Context.Key
+            this.TextRetryTarget := false
         this.BindExcelEditor(context)
         ; Do not leave a visibly selected, stale popup on screen while key
         ; interception is invalidated. A recent safe target may defer Tab to
@@ -270,7 +274,8 @@ class EacApplication {
         return 0
     }
 
-    Snapshot() {
+    Snapshot(&retryTarget := false) {
+        retryTarget := false
         this.SafetyReason := "Disabled"
         if !this.Config.Enabled
             return false
@@ -290,7 +295,7 @@ class EacApplication {
             return false
         }
         this.SafetyReason := "Field"
-        field := EacFieldGuard.Read(context)
+        field := EacFieldGuard.Read(context, &retryTarget)
         if !field {
             this.SafetyReason := EacFieldGuard.LastReason
             return false
@@ -369,11 +374,21 @@ class EacApplication {
                 if context
                     this.BindExcelEditor(context)
             }
-            snapshot := this.Snapshot()
+            retryTarget := false
+            snapshot := this.Snapshot(&retryTarget)
             if generation != this.Tracker.Generation
                 return ; a newer input callback already armed its own refresh
             if !snapshot || (this.Tracker.ContextKey != "" && snapshot.Context.Key != this.Tracker.ContextKey) {
                 if !snapshot && (this.SafetyReason = "TextChanged" || this.SafetyReason = "UnknownIME") {
+                    if retryTarget {
+                        if (this.Tracker.ContextKey != "" && this.Tracker.ContextKey != retryTarget.Context.Key)
+                            || (this.TextRetryTarget && (this.TextRetryTarget.Context.Key != retryTarget.Context.Key
+                                || !EacFieldGuard.SameTarget(this.TextRetryTarget, retryTarget))) {
+                            this.Reset()
+                            return
+                        }
+                        this.TextRetryTarget := retryTarget
+                    }
                     this.Hide()
                     if !this.TextRetryAt
                         this.TextRetryAt := A_TickCount
@@ -388,6 +403,14 @@ class EacApplication {
                 return
             }
             this.TextRetryAt := 0
+            if this.TextRetryTarget {
+                if this.TextRetryTarget.Context.Key != snapshot.Context.Key
+                    || !EacFieldGuard.SameTarget(this.TextRetryTarget, snapshot.Field) {
+                    this.Reset()
+                    return
+                }
+                this.TextRetryTarget := false
+            }
             if this.Target && !EacFieldGuard.SameTarget(snapshot.Field, this.Target.Field) {
                 this.Reset()
                 return

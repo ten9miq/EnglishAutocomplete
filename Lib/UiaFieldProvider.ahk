@@ -234,7 +234,7 @@ class EacUia {
         if hr != 0 || !pointer {
             if pointer
                 ObjRelease pointer
-            throw Error("UIA interface unavailable")
+            throw Error("UIA interface unavailable", -1, hr)
         }
         result := ComValue(13, pointer, 1)
         this.Check()
@@ -271,7 +271,7 @@ class EacUia {
             this.LastVariantType := NumGet(value, 0, "UShort")
             this.Check()
             if hr != 0 || NumGet(value, 0, "UShort") != 11
-                throw Error("UIA editability unsupported")
+                throw Error("UIA editability unsupported", -1, hr)
             return NumGet(value, 8, "Short") != 0
         } finally {
             DllCall "oleaut32\VariantClear", "Ptr", value
@@ -279,8 +279,9 @@ class EacUia {
     }
     static Same(a, b) {
         this.Check()
-        if ComCall(3, this.Client(), "Ptr", ComObjValue(a), "Ptr", ComObjValue(b), "Int*", &same := 0, "Int") != 0
-            throw Error("UIA element comparison unavailable")
+        hr := ComCall(3, this.Client(), "Ptr", ComObjValue(a), "Ptr", ComObjValue(b), "Int*", &same := 0, "Int")
+        if hr != 0
+            throw Error("UIA element comparison unavailable", -1, hr)
         this.Check()
         return !!same
     }
@@ -294,8 +295,9 @@ class EacUia {
     static Within(range, document) => this.Compare(range, 0, document, 0) >= 0 && this.Compare(range, 1, document, 1) <= 0
     static Move(range, endpoint, count) {
         this.Check()
-        if ComCall(14, range, "Int", endpoint, "Int", 0, "Int", count, "Int*", &moved := 0, "Int") != 0
-            throw Error("UIA endpoint movement unavailable")
+        hr := ComCall(14, range, "Int", endpoint, "Int", 0, "Int", count, "Int*", &moved := 0, "Int")
+        if hr != 0
+            throw Error("UIA endpoint movement unavailable", -1, hr)
         this.Check()
     }
     static Clamp(range, document) {
@@ -315,7 +317,7 @@ class EacUia {
             hr := ComCall(12, range, "Int", limit, "Ptr*", &value, "Int")
             this.Check()
             if hr != 0
-                throw Error("UIA text unavailable")
+                throw Error("UIA text unavailable", -1, hr)
             if !value
                 return ""
             length := DllCall("oleaut32\SysStringLen", "Ptr", value, "UInt")
@@ -405,7 +407,7 @@ class EacUia {
             this.LastVariantType := NumGet(value, 0, "UShort")
             this.Check()
             if hr != 0 || this.LastVariantType != 8
-                throw Error("UIA input value unavailable")
+                throw Error("UIA input value unavailable", -1, hr)
             pointer := NumGet(value, 8, "Ptr")
             length := pointer ? DllCall("oleaut32\SysStringLen", "Ptr", pointer, "UInt") : 0
             if length > 32767
@@ -624,7 +626,8 @@ class EacUiaFieldProvider {
     static BoundsEnd := 0
     static BoundsFlags := 0
     static FocusStage := 0
-    static Read(context) {
+    static Read(context, &retryTarget := false) {
+        retryTarget := false
         if this.Busy
             return EacFieldGuard.Reject("TextChanged")
         this.Busy := true
@@ -681,9 +684,17 @@ class EacUiaFieldProvider {
             structural := false, eofValue := false
             ; Rich document editors need no ValuePattern and may be very large.
             ; Never use the Edit-specific full-Value EOF fallback for a document.
-            if isDocument && (this.BoundsStart < 0 || this.BoundsEnd > 0
-                || !api.RangeWithin(document, element) || !api.RangeWithin(selection, element))
-                return EacFieldGuard.Reject("UIAReadOnlyOrRange")
+            if isDocument {
+                if !api.RangeWithin(document, element) || !api.RangeWithin(selection, element)
+                    return EacFieldGuard.Reject("UIAReadOnlyOrRange")
+                if this.BoundsStart < 0 || this.BoundsEnd > 0 {
+                    if api.ReadOnly(document) || api.ReadOnly(selection)
+                        return EacFieldGuard.Reject("UIAReadOnlyOrRange")
+                    ; A replacement can publish its collapsed caret before the
+                    ; new document bounds. Retry the preview without reading text.
+                    return EacFieldGuard.Reject("TextChanged")
+                }
+            }
             if type = 50003 || this.BoundsStart < 0 || this.BoundsEnd > 0 {
                 try {
                     owner := api.Out(selection, 11)
@@ -769,6 +780,15 @@ class EacUiaFieldProvider {
                 VirtualFocusCandidate: type = 50003, FocusVerifiedAt: A_TickCount,
                 EofLength: eofValue ? StrLen(eofValue.Text) : -1}
         } catch as error {
+            if this.Stage = 9 && error.Extra = -2147220991 { ; UIA_E_ELEMENTNOTAVAILABLE
+                native := api.Context()
+                if !native || native.Key != context.Key
+                    return EacFieldGuard.Reject("FocusChanged")
+                ; Preserve only the already verified target identity. A new
+                ; snapshot must reacquire and prove every text range.
+                retryTarget := {Context: context, Identity: identity, Provider: "UIA"}
+                return EacFieldGuard.Reject("TextChanged")
+            }
             if error.Message = "UIA deadline" || EacUia.LastHresult = -2146233083
                 return EacFieldGuard.Reject("TextChanged")
             ; Chromium can publish the old selection briefly after replacing

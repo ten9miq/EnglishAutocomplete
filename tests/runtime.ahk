@@ -80,7 +80,7 @@ class FaultApplication extends EacApplication {
         this.Tracker := EacInputTracker()
         this.Notified := false
     }
-    Snapshot() {
+    Snapshot(&retryTarget := false) {
         throw Error("SensitiveInput", , "SensitiveInput")
     }
     Reset(*) {

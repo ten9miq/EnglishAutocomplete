@@ -25,7 +25,8 @@ class EacFieldGuard {
             "Ptr*", &result, "Ptr")
     }
 
-    static Read(context) {
+    static Read(context, &retryTarget := false) {
+        retryTarget := false
         this.LastReason := "UnknownField"
         if !context
             return false
@@ -38,7 +39,7 @@ class EacFieldGuard {
             ; Keep native controls on their stricter native path: a rejected
             ; password/readonly Edit must never fall through to another provider.
             if !RegExMatch(cls, "i)^(?:Edit|RichEdit(?:20[AW]|50[AW]|D2DPT)?)$")
-                return EacUiaFieldProvider.Read(context)
+                return EacUiaFieldProvider.Read(context, &retryTarget)
             style := WinGetStyle("ahk_id " context.Focus)
             if style & 0x820 ; ES_PASSWORD or ES_READONLY
                 return false

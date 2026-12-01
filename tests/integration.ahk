@@ -434,6 +434,35 @@ RunDateTimeTests() {
     CommitFixtureDate()
     Assert(TestEdit.Value == "2024/02/29(木)", "weekday is appended at the verified UIA caret")
 
+    for timing in ["continuous", "pause after slash", "immediate"] {
+        Prepare()
+        TestEdit.Value := "Replace this fixture text"
+        if timing == "immediate" {
+            SendFixture("^a/3")
+            Sleep 150
+        } else {
+            SendFixture("^a")
+            Sleep 80
+            context := EacFieldGuard.Context()
+            Assert(!EacUiaFieldProvider.Read(context) && EacFieldGuard.LastReason = "TextChanged",
+                "UIA rejects the noncollapsed selection before replacing its text")
+            Assert(!App.Visible, "selecting all does not show a date")
+            if timing == "pause after slash" {
+                SendFixture("/")
+                Sleep 150
+                Assert(TestEdit.Value == "/" && !App.Visible, "the slash replaces the selection without showing a date")
+                TypeFixture("3")
+            } else
+                TypeFixture("/3")
+        }
+        Assert(TestEdit.Value == "/3" && App.Visible && App.Items[1].DateToken == "/3",
+            "typing a slash date over the full selection shows its candidates " timing)
+        expected := App.Items[1].Word
+        App.Action(bindings["tab"])
+        CommitFixtureDate()
+        Assert(TestEdit.Value == expected, "the date replacing a full selection can be committed")
+    }
+
     Prepare()
     TypeFixture("/3")
     Assert(App.Visible && App.Target.Field.Provider = "UIA", "UIA preview before backspace")
@@ -693,10 +722,10 @@ class TestApplication extends EacApplication {
         this.Note("char=" text " prior=" this.Tracker.Word " mask=" this.InputModifierMask)
         super.OnChar(hook, text)
     }
-    Snapshot() {
-        result := super.Snapshot()
+    Snapshot(&retryTarget := false) {
+        result := super.Snapshot(&retryTarget)
         if result && this.DateTestUia {
-            field := EacUiaFieldProvider.Read(result.Context)
+            field := EacUiaFieldProvider.Read(result.Context, &retryTarget)
             if !field {
                 this.SafetyReason := EacFieldGuard.LastReason
                 return false
