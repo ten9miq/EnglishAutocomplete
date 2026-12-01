@@ -11,6 +11,7 @@ if FileExist(ResultFile)
 Checks := 0
 CaseOnly := A_Args.Length && A_Args[1] == "--case-only"
 DateTimeOnly := A_Args.Length && A_Args[1] == "--date-time-only"
+DateIdleOnly := A_Args.Length && A_Args[1] == "--date-idle-only"
 LearningBoundariesOnly := A_Args.Length && A_Args[1] == "--learning-boundaries-only"
 LearningOnly := LearningBoundariesOnly || (A_Args.Length && A_Args[1] == "--learning-only")
 PreviousWindow := WinExist("A")
@@ -46,6 +47,13 @@ TestEdit := TestField(ControlGetHwnd("Edit1", "ahk_id " fixtureHwnd))
 Password := TestField(ControlGetHwnd("Edit2", "ahk_id " fixtureHwnd))
 Other := TestField(ControlGetHwnd("Edit3", "ahk_id " fixtureHwnd))
 ReadOnlyEdit := TestField(ControlGetHwnd("Edit4", "ahk_id " fixtureHwnd))
+if DateIdleOnly {
+    WinActivate "ahk_id " fixtureHwnd
+    if !WinWaitActive("ahk_id " fixtureHwnd, , 3) {
+        Record("SKIP disposable fixture did not receive foreground; no keys sent")
+        ExitApp 3
+    }
+}
 TestEdit.Focus()
 Sleep 120
 context := EacFieldGuard.Context()
@@ -70,6 +78,12 @@ if CaseOnly {
 if DateTimeOnly {
     RunDateTimeTests()
     Record("PASS date_time_checks=" Checks " AHK=" A_AhkVersion)
+    Cleanup()
+    ExitApp 0
+}
+if DateIdleOnly {
+    RunDateIdleTests()
+    Record("PASS date_idle_checks=" Checks " AHK=" A_AhkVersion)
     Cleanup()
     ExitApp 0
 }
@@ -276,6 +290,7 @@ RunDateTimeTests() {
     bindings := Map()
     for binding in App.KeyBindings
         bindings[StrLower(binding.Key)] := binding
+    RunDateIdleTests()
     Prepare()
     EnterDateFixtureText("yes")
     Assert(App.Visible && App.Selected = 0 && App.CandidateCount() = 5, "bare date alias starts with five unselected candidates")
@@ -521,6 +536,30 @@ RunDateTimeTests() {
     Assert(!App.Visible && TestEdit.Value == "/3 /3x", "moving the caret clears date history before backspace")
 }
 
+RunDateIdleTests() {
+    global App, TestEdit
+    useUia := App.DateTestUia
+    App.DateTestUia := true
+    try {
+        for token in ["/", "/32"] {
+            Prepare()
+            TypeFixture(token)
+            Assert(App.NoDateCandidate && !App.Visible && TestEdit.Value == token, "no date candidate is verified before idle")
+            reads := App.SnapshotCalls
+            Sleep 900
+            Assert(App.SnapshotCalls = reads, "idle date keeps the verified field without another snapshot")
+            if token == "/"
+                TypeFixture("3")
+            else {
+                SendFixture("{BS}")
+                Sleep 150
+            }
+            Assert(App.SnapshotCalls > reads && App.Visible && App.Items[1].DateToken == "/3" && TestEdit.Value == "/3",
+                "typing or Backspace resumes UIA field reads")
+        }
+    } finally App.DateTestUia := useUia
+}
+
 EnterDateFixtureText(text) {
     global App, FixtureGui, TestEdit
     context := EacFieldGuard.Context()
@@ -713,6 +752,7 @@ Fail(err, *) {
 class TestApplication extends EacApplication {
     Trace := []
     DateTestUia := false
+    SnapshotCalls := 0
     Note(message) {
         this.Trace.Push(message)
         if this.Trace.Length > 30
@@ -723,6 +763,7 @@ class TestApplication extends EacApplication {
         super.OnChar(hook, text)
     }
     Snapshot(&retryTarget := false) {
+        this.SnapshotCalls += 1
         result := super.Snapshot(&retryTarget)
         if result && this.DateTestUia {
             field := EacUiaFieldProvider.Read(result.Context, &retryTarget)

@@ -20,6 +20,7 @@ class EacApplication {
     ExcelStart := false
     TextRetryAt := 0
     TextRetryTarget := false
+    NoDateCandidate := false
     Accepting := false
     AcceptScopeKey := ""
     EnterLatched := false
@@ -119,6 +120,7 @@ class EacApplication {
         this.NavigationPending := false, this.QueuedNavigation := [], this.QueuedAccept := false
         this.InputModifierMask := 0
         this.ExcelStart := false
+        this.NoDateCandidate := false
         this.TextRetryTarget := false
         this.ClearSelection()
         this.Visible := false
@@ -328,6 +330,18 @@ class EacApplication {
             return
         if this.Tracker.Word = "" && this.Tracker.DateRun = "" && !this.Visible && !this.Pending.Length
             return ; no caret or UIA work while idle
+        emptyDate := this.NoDateCandidate
+        if emptyDate && emptyDate.Generation = this.Tracker.Generation
+            && !this.Visible && !this.Pending.Length && !this.TextRetryAt && !this.ExcelStart
+            && !this.NavigationPending && !this.Accepting && !this.Sending
+            && (emptyDate.Month = "" || emptyDate.Month = SubStr(A_Now, 1, 6)) {
+            ; Keep only the cheap native focus check for a verified no-result.
+            context := this.CurrentContext()
+            if emptyDate.Generation = this.Tracker.Generation
+                && (!context || context.Key != this.Tracker.ContextKey)
+                this.Reset()
+            return
+        }
         if this.Visible && this.Target && this.Target.Field.HasOwnProp("Identity")
             && this.ShownGeneration = this.Tracker.Generation {
             ; A stable preview/selection needs only a lightweight focus/IME
@@ -363,6 +377,7 @@ class EacApplication {
         EacHangWatch.Trace(2)
         if this.Sending || this.Accepting
             return
+        this.NoDateCandidate := false
         try {
             generation := this.Tracker.Generation
             if this.ExcelStart {
@@ -443,10 +458,16 @@ class EacApplication {
             numericDate := this.Tracker.DateRun != ""
             dateToken := numericDate ? EacDateTimeSuggestions.ObservedTypedToken(snapshot.Field, this.Tracker.DateRun) : prefix
             date := EacDateTimeSuggestions.Describe(dateToken)
+            ; A provider can briefly include obsolete text to the left of the
+            ; observed keys. Do not cache a negative result for a longer token.
+            fullyObservedDate := numericDate && dateToken == this.Tracker.DateRun
+            invalidDateToken := fullyObservedDate && !date
             if date && ((date.Kind = "Typed") != numericDate
                 || !EacDateTimeSuggestions.Matches(snapshot.Field, dateToken, numericDate))
                 date := false
             if !wordPrefix && !date {
+                if invalidDateToken && generation = this.Tracker.Generation
+                    this.NoDateCandidate := {Generation: generation, Month: ""}
                 this.Hide()
                 return
             }
@@ -454,11 +475,15 @@ class EacApplication {
             if this.ShownGeneration != this.Tracker.Generation
                 || !((date ? dateToken : "") == (shownDate ? shownDate.DateToken : "")) {
                 items := wordPrefix ? this.Engine.Search(prefix) : []
-                if date
-                    items := EacDateTimeSuggestions.Candidates(date, dateToken, A_Now, items, this.Config.MaxCandidates)
+                if date {
+                    now := A_Now
+                    items := EacDateTimeSuggestions.Candidates(date, dateToken, now, items, this.Config.MaxCandidates)
+                }
                 if generation != this.Tracker.Generation
                     return
                 this.Items := items
+                if !items.Length && fullyObservedDate && date && !wordPrefix
+                    this.NoDateCandidate := {Generation: generation, Month: date.HasOwnProp("Short") ? SubStr(now, 1, 6) : ""}
                 this.ClearSelection()
             }
             if !this.Items.Length {

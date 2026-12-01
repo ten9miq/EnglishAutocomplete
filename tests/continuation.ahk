@@ -167,6 +167,56 @@ for changed in ["timeout", "focus", "ime", "unknown ime", "input"] {
         Assert(App.Tracker.DateRun = "", "obsolete date observation discarded after " changed)
 }
 
+App.Begin(), App.Reset(), App.OnChar(0, "/"), App.Before := "/"
+reads := App.SnapshotCalls
+App.Refresh()
+Assert(App.SnapshotCalls = reads + 1 && !App.Visible, "the incomplete date is checked once")
+reads := App.SnapshotCalls
+Loop 10
+    App.Tick()
+FileAppend "METRIC no_date_periodic_full_reads=" (App.SnapshotCalls - reads) " ticks=10" Chr(10), "*"
+Assert(App.SnapshotCalls = reads && App.Tracker.DateRun == "/", "ten idle ticks after the slash perform no field reads")
+App.OnChar(0, "3"), App.Before := "/3", App.Refresh()
+Assert(App.SnapshotCalls = reads + 1 && App.Visible && App.Items[1].DateToken == "/3",
+    "the next date key resumes field reads and candidates")
+
+App.Begin(), App.Reset(), App.OnChar(0, "/32"), App.Before := "/32", App.Refresh()
+reads := App.SnapshotCalls
+Loop 10
+    App.Tick()
+Assert(App.SnapshotCalls = reads && !App.Visible, "an invalid calendar day avoids periodic field reads")
+App.NoDateCandidate.Month := "190001"
+App.Tick()
+Assert(App.SnapshotCalls = reads + 1 && !App.Visible, "a new month rechecks a short date")
+reads := App.SnapshotCalls
+App.OnKeyDown(0, 8, 0), App.Before := "/3", App.Refresh()
+Assert(App.SnapshotCalls = reads + 1 && App.Visible && App.Items[1].DateToken == "/3",
+    "Backspace resumes reading and restores a valid date preview")
+
+App.Begin(), App.Reset(), App.OnChar(0, "/"), App.Before := "/", App.Refresh()
+reads := App.SnapshotCalls
+App.Pending.Push({ContextKey: App.ContextKey})
+App.Tick()
+Assert(App.SnapshotCalls = reads + 1 && !App.Pending.Length, "pending learning still triggers a field read")
+reads := App.SnapshotCalls
+App.ContextKey := "other", App.Tick()
+Assert(App.SnapshotCalls = reads && App.Tracker.DateRun == "", "the lightweight focus check discards old date tracking")
+
+App.Begin(), App.Reset(), App.OnChar(0, "/3"), App.Before := "/", App.Refresh()
+reads := App.SnapshotCalls
+App.Before := "/3", App.Tick()
+Assert(App.SnapshotCalls = reads + 1 && App.Visible, "unmatched field text can recover on the next periodic read")
+App.Begin(), App.Reset(), App.OnChar(0, "/3"), App.Before := "999/3", App.Refresh()
+reads := App.SnapshotCalls
+App.Before := "/3", App.Tick()
+Assert(App.SnapshotCalls = reads + 1 && App.Visible,
+    "stale text immediately before a date cannot cache an incorrect negative result")
+App.Begin(), App.Reset(), App.OnChar(0, "/3"), App.Before := "/3"
+App.Readable := false, App.ReadFailure := "TextChanged", App.Refresh()
+reads := App.SnapshotCalls
+App.Readable := true, App.Tick()
+Assert(App.SnapshotCalls = reads + 1 && App.Visible, "a transient field error is never cached as a negative result")
+
 App.Begin(), App.Reset(), App.Readable := false, App.ReadFailure := "TextChanged", App.RetryIdentity := "editor"
 App.OnChar(0, "/"), App.Refresh()
 Assert(App.TextRetryTarget.Identity == "editor" && App.Tracker.DateRun == "/" && !App.Visible,
