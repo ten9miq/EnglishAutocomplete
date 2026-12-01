@@ -61,17 +61,34 @@ class EacDateTimeSuggestions {
         nearby := segment[0]
         ; A clipped segment cannot establish whether it began inside a path.
         if (StrLen(field.Before) >= 128 && StrLen(nearby) = offset)
-            || RegExMatch(nearby token, "i)(?://|\\|(?<![a-z0-9_.-])(?:[a-z]:[/0-9]|file:/|www\.|\.{1,2}/))")
+            || this.HasPathMarker(nearby token)
             return false
 
         if offset = 0
             return true
         previous := SubStr(left, -1)
         if SubStr(token, 1, 1) = "/"
-            return !InStr(nearby, "/") && !RegExMatch(previous, "^[\p{N}-]$")
+            return !RegExMatch(previous, "^[\p{N}-]$")
+                && (!InStr(nearby, "/") || this.FollowsParenthesisAfterDate(left, nearby))
         if previous = ":" || previous = "："
             return offset = 1 || !RegExMatch(SubStr(left, -2, 1), "^[\p{N}:：]$")
         return !!RegExMatch(previous, "^[\s(\[<{;!?、。！？；（［｛〔〈《「『【]$")
+    }
+
+    static HasPathMarker(text) =>
+        RegExMatch(text, "i)(?://|\\|(?<![a-z0-9_.-])(?:[a-z]:[/0-9]|file:/|www\.|\.{1,2}/))")
+
+    static FollowsParenthesisAfterDate(left, nearby) {
+        ; Only slashes belonging to a valid, separately delimited prior date
+        ; may precede the opening parenthesis.
+        if !RegExMatch(nearby, "^([^/]*?)([0-9]+/[0-9/]+)[(（]\z", &earlier)
+            return false
+        RegExMatch(left, "[^\r\n]*\z", &line)
+        if this.HasPathMarker(line[0])
+            return false ; a Windows path can also extend across spaces
+        date := this.Describe(earlier[2])
+        return date && this.TypedStamp(date, A_Now) != ""
+            && this.MatchesTyped({Before: earlier[1] earlier[2], After: ""}, earlier[2])
     }
 
     static Candidates(date, token, now, words, limit) {
