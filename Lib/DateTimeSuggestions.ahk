@@ -12,6 +12,8 @@ class EacDateTimeSuggestions {
                 case ";dt": return {Kind: "DateTime"}
             }
         }
+        if RegExMatch(token, "^/([0-9]{1,2})\z", &date)
+            return {Kind: "Typed", Year: 0, Month: 0, Day: Integer(date[1]), Short: true, DayOnly: true}
         if !RegExMatch(token, "^[0-9]")
             return false
         if RegExMatch(token, "^([0-9]{4})([/-])([0-9]{1,2})\2([0-9]{1,2})\z", &date)
@@ -25,7 +27,9 @@ class EacDateTimeSuggestions {
         return false
     }
 
-    static Matches(field, token) {
+    static Matches(field, token, typed) {
+        if typed
+            return this.MatchesTyped(field, token)
         if !EacFieldGuard.Matches(field, token)
             return false
         offset := StrLen(field.Before) - StrLen(token)
@@ -33,16 +37,47 @@ class EacDateTimeSuggestions {
             && (field.After = "" || RegExMatch(SubStr(field.After, 1, 1), "^\s$"))
     }
 
+    static MatchesTyped(field, token) {
+        if !field || token = ""
+            return false
+        offset := StrLen(field.Before) - StrLen(token)
+        if offset < 0 || !(SubStr(field.Before, offset + 1) == token)
+            return false
+        after := SubStr(field.After, 1, 1)
+        if after != "" && !RegExMatch(after, "^[\s)\]}>!?;、。！？；）］｝〕〉》」』】]$")
+            return false
+
+        left := SubStr(field.Before, 1, offset)
+        RegExMatch(left, "\S*\z", &segment)
+        nearby := segment[0]
+        ; A clipped segment cannot establish whether it began inside a path.
+        if (StrLen(field.Before) >= 128 && StrLen(nearby) = offset)
+            || RegExMatch(nearby token, "i)(?://|\\|(?<![a-z0-9_.-])(?:[a-z]:[/0-9]|file:/|www\.|\.{1,2}/))")
+            return false
+
+        if offset = 0
+            return true
+        previous := SubStr(left, -1)
+        if SubStr(token, 1, 1) = "/"
+            return !InStr(nearby, "/") && !RegExMatch(previous, "^[\p{N}-]$")
+        if previous = ":" || previous = "："
+            return offset = 1 || !RegExMatch(SubStr(left, -2, 1), "^[\p{N}:：]$")
+        return !!RegExMatch(previous, "^[\s(\[<{;!?、。！？；（［｛〔〈《「『【]$")
+    }
+
     static Candidates(date, token, now, words, limit) {
         values := this.Values(date, token, now)
         reserveWord := words.Length && limit > 1
         items := []
         for value in values {
+            if value == token
+                continue
             if items.Length >= limit - (reserveWord ? 1 : 0)
                 break
             typed := date.Kind = "Typed"
-            items.Push({Word: value, Translation: typed ? "曜日" : "日時", Learned: false,
-                DateToken: token, TypedDate: typed, ReplaceToken: !typed || date.HasOwnProp("Short")})
+            replace := !typed || date.HasOwnProp("Short")
+            items.Push({Word: value, Translation: typed ? (replace ? "日付" : "曜日") : "日時", Learned: false,
+                DateToken: token, TypedDate: typed, ReplaceToken: replace})
         }
         for word in words {
             if items.Length >= limit
@@ -57,8 +92,14 @@ class EacDateTimeSuggestions {
             stamp := this.TypedStamp(date, now)
             if stamp = ""
                 return []
-            base := date.HasOwnProp("Short") ? this.SlashDate(stamp) : token
-            return [base this.WeekdaySuffix(stamp)]
+            weekday := this.WeekdaySuffix(stamp)
+            if !date.HasOwnProp("Short")
+                return [token weekday]
+            slash := this.SlashDate(stamp)
+            monthDay := SubStr(slash, 6)
+            compact := SubStr(stamp, 1, 8)
+            return [slash weekday, slash, monthDay, StrReplace(slash, "/", "_"), compact,
+                monthDay weekday, StrReplace(monthDay, "/", "_"), SubStr(compact, 5), StrReplace(slash, "/", "-")]
         }
         if date.Kind = "Day" {
             stamp := DateAdd(now, date.Offset, "Days")

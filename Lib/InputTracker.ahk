@@ -2,13 +2,14 @@
 
 class EacInputTracker {
     Word := ""
+    DateRun := ""
     ContextKey := ""
     Generation := 0
     Learned := false
     Blocked := false
 
     Reset() {
-        this.Word := "", this.ContextKey := "", this.Learned := false, this.Blocked := false
+        this.Word := "", this.DateRun := "", this.ContextKey := "", this.Learned := false, this.Blocked := false
         this.Generation += 1
     }
 
@@ -18,6 +19,8 @@ class EacInputTracker {
         completed := []
         loop parse text {
             character := A_LoopField
+            ; Keep one character beyond the longest supported numeric date.
+            this.DateRun := RegExMatch(character, "^[0-9/-]$") ? SubStr(this.DateRun character, -11) : ""
             if RegExMatch(character, "\s") {
                 if this.Word != "" && !this.Blocked && !this.Learned
                     completed.Push(this.Word)
@@ -35,8 +38,13 @@ class EacInputTracker {
     }
 
     Backspace() {
+        if this.DateRun != ""
+            this.DateRun := SubStr(this.DateRun, 1, StrLen(this.DateRun) - 1)
         if this.Blocked || this.Word = "" {
-            this.Reset()
+            if this.DateRun != ""
+                this.Generation += 1
+            else
+                this.Reset()
             return
         }
         this.Word := SubStr(this.Word, 1, StrLen(this.Word) - 1)

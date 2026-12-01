@@ -257,15 +257,38 @@ CheckDateTime() {
     for token in ["yes", "yesterday"]
         Assert(DateItems(token, "20240301000001")[1].Word == "2024/02/29(木)", "yesterday across leap month " token)
     for entry in [["1", "2026/11/01(日)"], ["10", "2026/11/10(火)"], ["29", "2026/11/29(日)"],
-        ["10/5", "2026/10/05(月)"], ["2026-1-5", "2026-1-5(月)", false],
+        ["/29", "2026/11/29(日)"], ["10/5", "2026/10/05(月)"], ["2026-1-5", "2026-1-5(月)", false],
         ["2024/2/29", "2024/2/29(木)", false], ["20261129", "20261129(日)", false]] {
-        item := DateItems(entry[1], stamp)[1]
+        items := DateItems(entry[1], stamp)
+        item := items[1]
         Assert(item.Word == entry[2] && item.TypedDate && !item.Learned
             && item.ReplaceToken = (entry.Length = 2), "typed date " entry[1])
+        if entry.Length = 3
+            Assert(items.Length = 1, "date with a year only appends the weekday " entry[1])
     }
-    for token in ["0", "32", "31", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
+    shortFormats := ["2026/11/03(火)", "2026/11/03", "11/03", "2026_11_03", "20261103",
+        "11/03(火)", "11_03", "1103", "2026-11-03"]
+    for token in ["3", "03", "/3", "/03", "11/3"] {
+        items := DateItems(token, stamp)
+        Assert(items.Length = shortFormats.Length, "short date format count " token)
+        for index, expected in shortFormats {
+            item := items[index]
+            Assert(item.Word == expected && item.DateToken == token && item.TypedDate
+                && item.ReplaceToken && !item.Learned, "short date format " token " " index)
+        }
+    }
+    for limit in [1, 2, 3, 4, 5, 9] {
+        items := DateItems("11/03", stamp, [], limit)
+        Assert(items.Length = Min(limit, 8), "short date count without identical candidate and limit " limit)
+        for index, item in items
+            Assert(item.Word == shortFormats[index + (index >= 3)], "short date order with limit " limit " " index)
+    }
+    for token in ["0", "32", "31", "/", "/0", "/31", "/32", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
         "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", ";D", ";date"]
         Assert(!DateItems(token, stamp).Length, "invalid or incomplete date " token)
+    Assert(DateItems("/30", stamp)[1].Word == "2026/11/30(月)", "last day of the current month")
+    Assert(DateItems("/29", "20240229143508")[1].Word == "2024/02/29(木)", "slash day valid in leap month")
+    Assert(!DateItems("/29", "20260228143508").Length, "slash day invalid in a common February")
     Assert(DateItems("2/29", "20240229143508")[1].Word == "2024/02/29(木)", "short leap day valid this year")
     words := Engine.Search("yes")
     Assert(words.Length >= 5, "dictionary candidates exist for yes")
@@ -282,12 +305,20 @@ CheckDateTime() {
             }
         }
     }
-    Assert(EacDateTimeSuggestions.Matches({Before: "date 29", After: " "}, "29"), "date matches independent token")
-    for field in [{Before: "https://example/29", After: ""}, {Before: "prefix;29", After: ""},
-        {Before: "2026/11/29", After: "("}, {Before: "2026/11/29", After: "（"},
-        {Before: "29", After: "1"}, {Before: "29", After: "/"}]
-        Assert(!EacDateTimeSuggestions.Matches(field, field.Before = "2026/11/29" ? field.Before : "29"),
-            "date refuses adjoining text " field.Before field.After)
+    for entry in [["date 29", " ", "29"], ["予定：3", "、", "3"], ["label:3", "。", "3"],
+        ["（11/3", "）", "11/3"], ["prefix;29", "", "29"], ["abc/3", "", "/3"], ["予定/3", "】", "/3"]]
+        Assert(EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true),
+            "numeric date matches context " entry[1] entry[2])
+    for entry in [["https://example/29", "", "/29"], ["www.example.com/3", "", "/3"], ["C:/3", "", "/3"],
+        ["C:3", "", "3"], ["file:/3", "", "/3"],
+        ["\\server\share/3", "", "/3"], ["./folder/3", "", "/3"], ["nested/folder/3", "", "/3"],
+        ["abc3", "", "3"], ["12:3", "", "3"], ["１２：3", "", "3"], ["113", "", "3"],
+        ["3.3", "", "3"], ["203", "", "/3"], ["2026/11/29", "(", "2026/11/29"],
+        ["2026/11/29", "（", "2026/11/29"], ["29", "1", "29"], ["29", "/", "29"]]
+        Assert(!EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true),
+            "numeric date refuses adjoining text " entry[1] entry[2])
+    Assert(!EacDateTimeSuggestions.Matches({Before: "（today", After: "）"}, "today", false),
+        "relative date requires an independent token")
     tracker := EacInputTracker()
     tracker.Feed(";d", "date")
     Assert(tracker.Word == ";d", "dedicated date shortcut is tracked")
@@ -296,6 +327,17 @@ CheckDateTime() {
     tracker.Reset()
     tracker.Feed("text;d", "date")
     Assert(tracker.Blocked, "semicolon in an existing word does not start the shortcut")
+    tracker.Feed("（/31", "date")
+    Assert(tracker.Blocked && tracker.DateRun == "/31", "numeric tracking continues when word tracking is blocked")
+    tracker.Backspace()
+    Assert(tracker.Blocked && tracker.DateRun == "/3", "backspace shortens a date within blocked word tracking")
+    tracker.Feed(" ", "date")
+    Assert(tracker.DateRun = "", "a separator clears the numeric run")
+    tracker.Feed("12345678901234567890", "date")
+    Assert(StrLen(tracker.DateRun) = 11 && !EacDateTimeSuggestions.Describe(tracker.DateRun),
+        "long numeric runs cannot become short dates")
+    tracker.Feed("/3", "different context")
+    Assert(tracker.DateRun == "/3", "numeric tracking resets on a context change")
 }
 
 DateItems(token, stamp, words := unset, limit := 9) {

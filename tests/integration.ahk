@@ -289,7 +289,7 @@ RunDateTimeTests() {
     Assert(TestEdit.Value == expected, "dictionary row still inserts its suffix")
 
     for pair in [["yes", ""], ["29", ""], ["10/5", ""], ["2024/2/29", "2024/2/29(木)"],
-        ["20261129", "20261129(日)"], [";dt", ""]] {
+        ["20261129", "20261129(日)"], [";t", ""], [";dt", ""]] {
         Prepare()
         TestEdit.Value := " tail"
         SendMessage 0xB1, 0, 0, TestEdit.Hwnd ; EM_SETSEL: type before the existing right boundary.
@@ -300,6 +300,37 @@ RunDateTimeTests() {
         CommitFixtureDate()
         Assert(TestEdit.Value == "prefix " expected " tail", "date edit preserves neighboring text " pair[1])
     }
+
+    for entry in [["abc", "/3", "）tail", 4], ["予定：", "3", "、次", 5], ["（", "11/3", "）", 7],
+        ["（", "/03", "）", 8]] {
+        Prepare()
+        TestEdit.Value := entry[3]
+        SendMessage 0xB1, 0, 0, TestEdit.Hwnd
+        EnterDateFixtureText(entry[1] entry[2])
+        Assert(App.Visible && App.Items[1].DateToken == entry[2] && App.CandidateCount() = 5
+            && App.Items.Length = 9, "short date shows five of nine candidates " entry[1] entry[2])
+        Assert(App.CanIntercept(bindings["tab"]), "verified native date allows selection within surrounding text")
+        Loop entry[4]
+            App.Action(bindings["tab"])
+        Assert(App.Selected = entry[4] && App.CandidateCount() = (entry[4] < 5 ? 5 : 9),
+            "date selection expands at the initial row limit")
+        Assert(!App.CanIntercept(bindings["1"]), "selected short date leaves plain numbers as input")
+        expected := App.Items[entry[4]].Word
+        CommitFixtureDate()
+        Assert(TestEdit.Value == entry[1] expected entry[3], "chosen short format replaces only the date")
+    }
+
+    Prepare()
+    TestEdit.Value := "既存）"
+    SendMessage 0xB1, 2, 2, TestEdit.Hwnd
+    TypeFixture("/3")
+    Assert(App.Tracker.DateRun == "/3" && App.Visible && App.Items[1].DateToken == "/3",
+        "actual InputHook captures the slash trigger between existing characters")
+    expected := App.Items[5].Word
+    App.Action(bindings["^!5"])
+    Sleep 100
+    Assert(TestEdit.Value == "既存" expected "）", "direct selection inserts the compact format in the fixture")
+
     Prepare()
     EnterDateFixtureText("20261129")
     App.Action(bindings["tab"])
@@ -325,7 +356,8 @@ RunDateTimeTests() {
     EnterDateFixtureText("t")
     Assert(App.Visible && App.Items[1].DateToken == ";dt" && !App.Selected, "longer shortcut invalidates the prior selection")
 
-    for token in ["2026/02/29", "https://fixture/2024/02/29", "x/2024/02/29", "2024/02-29"] {
+    for token in ["2026/02/29", "https://fixture/2024/02/29", "x/2024/02/29", "2024/02-29",
+        "https://fixture/3", "C:/3", "\\server\share/3", "12:3", "abc3", "1234567890123"] {
         Prepare()
         EnterDateFixtureText(token)
         Assert(!App.Visible && TestEdit.Value == token, "native field refuses unsafe or invalid date " token)
@@ -335,6 +367,13 @@ RunDateTimeTests() {
     SendMessage 0xB1, 0, 0, TestEdit.Hwnd
     EnterDateFixtureText("2024/02/29")
     Assert(!App.Visible && TestEdit.Value == "2024/02/29(日)", "weekday already after the caret prevents a duplicate")
+
+    Prepare()
+    EnterDateFixtureText("abc/3")
+    App.Action(bindings["tab"])
+    TestEdit.Value := "abc/3（日）"
+    SendMessage 0xB1, 5, 5, TestEdit.Hwnd
+    Assert(!App.Commit() && TestEdit.Value == "abc/3（日）", "commit rechecks the boundary after preview")
 
     Prepare()
     App.DateTestUia := true
