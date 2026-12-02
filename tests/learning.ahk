@@ -133,6 +133,84 @@ old := App.LearningTracker.Feed("MSAN ", App.ContextKey)[1]
 App.LearningTracker.Reset(), App.LearningTracker.Feed("MSAN ", App.ContextKey)
 Assert(App.LearningTracker.Verify({Before:"MSAN ",After:""}, old) = "Discard", "epoch prevents stale offsets matching new identical input")
 
+Begin()
+App.Type("zzprobeworx"), App.Refresh()
+App.Backspace(), App.Type("d ")
+Assert(App.EarlyLearningRefresh, "a completed correction in a proven native field schedules early verification")
+App.Type("zzpro")
+Assert(App.EarlyLearningRefresh, "the next input cannot postpone the boundary verification")
+App.Refresh(), App.Refresh()
+Assert(Uses("zzprobeword") = 1 && !Ranked("zzprobeword"), "a corrected first use is counted only once")
+App.Type("beword "), App.Refresh()
+Assert(Uses("zzprobeword") = 2 && Ranked("zzprobeword"), "the corrected first use contributes to promotion")
+
+Begin()
+App.Type("priorword nextworx"), App.Refresh()
+App.Type("z"), App.Backspace(), App.Backspace(), App.Type("d "), App.Refresh()
+Assert(Uses("priorword") = 1 && Uses("nextword") = 1, "repeated corrections neither duplicate an earlier word nor lose the repaired word")
+
+for invalidation in ["unverified", "selection", "ime", "different-ime", "different-editor", "modified", "text-mismatch"] {
+    Begin()
+    if invalidation = "different-editor"
+        App.Provider := "UIA"
+    App.Type("zzprobeworx")
+    if invalidation != "unverified"
+        App.Refresh()
+    if invalidation = "modified"
+        App.InputModifierMask := 4
+    App.Backspace()
+    switch invalidation {
+        case "selection": App.Readable := false
+        case "ime": App.ImeAllowed := false
+        case "different-ime": App.ImeKey := "new"
+        case "different-editor": App.Identity := "other"
+    }
+    App.Type("d ")
+    if invalidation = "text-mismatch"
+        App.Before := "zzproveword "
+    App.Refresh()
+    Assert(!Uses("zzprobeword"), "correction stays unauthenticated after " invalidation)
+}
+
+Begin()
+App.Provider := "UIA"
+App.Type("zzprobeworx"), App.Refresh(), App.Backspace(), App.Type("d ")
+Assert(!App.EarlyLearningRefresh, "UIA does not use the native early timer")
+App.Refresh()
+Assert(Uses("zzprobeword") = 1, "a verified same-element UIA correction still learns")
+
+Begin()
+App.Type("alphaword"), App.Refresh(), App.Type(" ")
+saved := App.Before, App.Before := "alphaword"
+App.Refresh()
+Assert(!Uses("alphaword") && App.Pending.Length = 1 && !App.EarlyLearningRefresh,
+    "early verification can wait once at the ordinary cadence for actual publication")
+App.Before := saved, App.Refresh(), App.Refresh()
+Assert(Uses("alphaword") = 1, "publication retry writes the observation once")
+
+Begin()
+App.Type("alphaword"), App.Refresh(), App.Type(" ")
+App.ContextKey := "other", App.Refresh()
+Assert(!Uses("alphaword"), "an early verification cannot learn after the field changes")
+
+Begin()
+App.Type("alphaword"), App.Refresh(), App.Type(" "), App.Before := "", App.Refresh()
+Assert(!Uses("alphaword"), "early verification cannot learn a cleared editor")
+
+for punct in [".", "-"] {
+    Begin()
+    App.Type("api"), App.Refresh(), App.Type(punct)
+    Assert(!App.EarlyLearningRefresh, "soft separator uses ordinary debounce " punct)
+    App.Type("key-sample "), App.Refresh()
+    Assert(!Uses("api") && !Uses("key") && !Uses("sample"), "whole credential guard survives delimiter coalescing")
+}
+for unsafe in ["https://example.test/probeworx", "C:\private\probeworx", "api-keyprobeworx"] {
+    Begin()
+    App.Type(unsafe), App.Refresh(), App.Backspace(), App.Type("d "), App.Refresh()
+    Assert(App.User.Db.Query("SELECT count(*) FROM personal")[1][1] = "0",
+        "correcting a URL, path or credential does not learn a component")
+}
+
 FileAppend "PASS learning_checks=" Checks " AHK=" A_AhkVersion "`n", "*"
 Cleanup()
 ExitApp 0
@@ -141,7 +219,15 @@ Begin() {
     global App
     App.Reset(), App.Before := "", App.After := "", App.ContextKey := "fixture"
     App.Policy.Learning := true, App.User.Callback := false
+    App.Readable := true, App.ImeAllowed := true, App.ImeKey := "eng", App.Provider := "Native", App.Identity := "field"
     App.User.Db.Query("DELETE FROM personal")
+}
+Ranked(word) {
+    global App
+    for item in App.Engine.Search(SubStr(word, 1, 6))
+        if item.Norm = word
+            return true
+    return false
 }
 Uses(word) {
     global App
@@ -182,6 +268,11 @@ Cleanup(*) {
         DirDelete Fixture
 }
 class LearningApp extends EacApplication {
+    Readable := true
+    ImeAllowed := true
+    ImeKey := "eng"
+    Provider := "Native"
+    Identity := "field"
     __New(config) {
         this.Config := config, this.Tracker := EacInputTracker()
         this.User := LearningUser(config.DataDirectory "\user.db")
@@ -196,10 +287,20 @@ class LearningApp extends EacApplication {
             this.OnChar(0, A_LoopField)
         }
     }
-    CurrentContext() => {Hwnd:0,Focus:0,Key:this.ContextKey}
+    Backspace() {
+        this.Before := SubStr(this.Before, 1, -1)
+        this.OnKeyDown(0, 8, 0)
+    }
+    CurrentContext() => {Hwnd:0,Focus:0,Thread:1,Key:this.ContextKey}
     Modifiers() => 0
-    Snapshot(&retryTarget := false) => {Context:this.CurrentContext(),Policy:this.Policy,
-        Field:{Before:SubStr(this.Before,-128),After:this.After}}
+    Snapshot(&retryTarget := false) {
+        if !this.ImeAllowed || !this.Readable {
+            this.SafetyReason := this.ImeAllowed ? "TextChanged" : "NativeIMEPriority"
+            return false
+        }
+        return {Context:this.CurrentContext(), Policy:this.Policy, Ime:{Reason:"ENG", Key:this.ImeKey},
+            Field:{Before:SubStr(this.Before,-128), After:this.After, Provider:this.Provider, Identity:this.Identity}}
+    }
 }
 class LearningGui {
     Hide() {

@@ -37,6 +37,10 @@ App := TestApplication(Settings, false)
 ; Isolate keyboard/GUI tests from unrelated physical wheel activity. Production
 ; Start() always installs mouse invalidation; mouse behavior is tested manually.
 App.Start(false)
+; The resident uses I1. A learning-only run must not add synthetic test words
+; to the resident's private dictionary when both hooks are running.
+if LearningOnly
+    App.Hook.MinSendLevel := 0
 InitMs := ClockMs() - Started
 Run '"' A_AhkPath '" "' A_ScriptDir '\fixture.ahk"', , , &FixturePid
 fixtureHwnd := WinWait("EnglishAutocomplete disposable test fixture ahk_pid " FixturePid, , 5)
@@ -737,18 +741,63 @@ RunLearningTests() {
     Assert(App.User.Db.Query("SELECT count(*) FROM personal WHERE norm='disabledfixtureword'")[1][1] == "0", "global disable stops learning-only app")
     Settings.Enabled := true
     policy.Enabled := true
+    RunCorrectionLearningTests()
     Prepare()
     TypeFixture("confi")
     Assert(App.Visible, "enabling completion restores candidate display")
     expected := App.Items[1].Word
     App.Selected := 1
-    Assert(App.Commit(), "enabled app can commit selected word")
+    App.Hook.MinSendLevel := 1 ; match production while it sends the completion
+    try {
+        Assert(App.Commit(), "enabled app can commit selected word")
+        Sleep 120
+    } finally App.Hook.MinSendLevel := 0
+    SendFixture("{Space}")
     Sleep 120
     Assert(App.User.Db.Query("SELECT uses FROM personal WHERE norm=?", [StrLower(expected)])[1][1] == "1", "verified completion updates known word usage")
     App.Ime.NativePriority := true
     Prepare()
     TypeFixture("name@example.com ")
     Assert(App.User.Db.Query("SELECT count(*) FROM personal WHERE norm LIKE '%example%'")[1][1] == "0", "email remains excluded")
+}
+
+RunCorrectionLearningTests() {
+    global App, Settings
+    for scenario in [{Prefix:"zznativeprobe", Uia:false}, {Prefix:"zzuiafixture", Uia:true}] {
+        Prepare()
+        App.DateTestUia := scenario.Uia
+        try {
+            word := scenario.Prefix "word"
+            TypeFixture(SubStr(word, 1, -1) "x")
+            SendFixture("{Backspace}d{Space}")
+            Sleep 160
+            rows := App.User.Db.Query("SELECT uses FROM personal WHERE norm=?", [word])
+            Assert(rows.Length && rows[1][1] == "1", "real corrected word learns once in " (scenario.Uia ? "UIA" : "native"))
+            TypeFixture(word " " scenario.Prefix)
+            rows := App.User.Db.Query("SELECT uses FROM personal WHERE norm=?", [word])
+            Assert(rows.Length && rows[1][1] == "2" && App.Visible && App.Items[1].Norm == word,
+                "the next verified use promotes the corrected word")
+        } finally App.DateTestUia := false
+    }
+    Prepare()
+    debounce := Settings.DebounceMs
+    Settings.DebounceMs := 250
+    SetTimer App.TickCallback, 0
+    try {
+        TypeFixture("zztimingprobe")
+        App.Refresh() ; prove the disposable native editor before the boundary
+        Assert(App.LearningField && App.LearningField.Provider = "Native", "native field proven before early verification")
+        SendFixture("{Space}x")
+        Sleep 100
+        rows := App.User.Db.Query("SELECT uses FROM personal WHERE norm='zztimingprobe'")
+        Assert(rows.Length && rows[1][1] == "1", "subsequent real input cannot slide early verification to the normal 250ms debounce")
+        App.Refresh()
+        Assert(App.User.Db.Query("SELECT uses FROM personal WHERE norm='zztimingprobe'")[1][1] == "1",
+            "later normal refresh does not repeat the early write")
+    } finally {
+        Settings.DebounceMs := debounce
+        SetTimer App.TickCallback, 400
+    }
 }
 
 RunLearningBoundaryTests() {
@@ -800,13 +849,13 @@ Prepare() {
 }
 
 TypeFixture(text) {
-    global FixtureGui, TestEdit
+    global FixtureGui, TestEdit, LearningOnly
     if WinExist("A") != FixtureGui.Hwnd || EacFieldGuard.Context().Focus != TestEdit.Hwnd
         throw Error("Test fixture lost focus; abort typing")
     loop parse text {
         if WinExist("A") != FixtureGui.Hwnd || EacFieldGuard.Context().Focus != TestEdit.Hwnd
             throw Error("Test fixture lost focus before next key; abort typing")
-        SendLevel 1
+        SendLevel LearningOnly ? 0 : 1
         SendEvent "{Raw}" A_LoopField
     }
     Sleep 150
@@ -950,10 +999,10 @@ Cleanup(*) {
 }
 
 SendFixture(keys) {
-    global FixtureGui
+    global FixtureGui, LearningOnly
     context := EacFieldGuard.Context()
     if !context || context.Hwnd != FixtureGui.Hwnd
         throw Error("Test fixture lost foreground; abort synthetic key")
-    SendLevel 1
+    SendLevel LearningOnly ? 0 : 1
     SendEvent keys
 }

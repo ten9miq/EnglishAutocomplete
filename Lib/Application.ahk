@@ -8,6 +8,9 @@ class EacApplication {
     Target := false
     Pending := []
     LearningTracker := EacLearningTracker()
+    LearningField := false
+    LearningCorrection := false
+    EarlyLearningRefresh := false
     Items := []
     Fault := ""
     Diagnostics := false
@@ -135,10 +138,14 @@ class EacApplication {
         this.Visible := false
         this.Gui.Hide()
         this.Tracker.Reset()
-        this.LearningTracker.Reset()
-        this.Pending := []
+        this.ResetLearning()
         this.Items := []
         this.Target := false
+    }
+
+    ResetLearning() {
+        this.LearningTracker.Reset(), this.Pending := []
+        this.LearningField := false, this.LearningCorrection := false, this.EarlyLearningRefresh := false
     }
 
     Hide() {
@@ -193,14 +200,28 @@ class EacApplication {
         this.NavigationPending := continuing && context.Key = this.Target.Context.Key
         this.Gui.Hide()
         this.Tracker.Feed(text, context.Key)
+        queued := false
         for observation in this.LearningTracker.Feed(text, context.Key) {
-            if this.Pending.Length < 128
+            if this.Pending.Length < 128 {
                 this.Pending.Push(observation)
+                queued := true
+            }
         }
         if this.Tracker.Word == text && RegExMatch(text, "^[A-Za-z]$")
             && EacUia.ExcelCellContext(context, "EXCEL7")
             this.ExcelStart := context
-        SetTimer this.RefreshCallback, -this.Config.DebounceMs
+        proof := this.LearningField
+        this.ScheduleInputRefresh(queued && proof && proof.Provider = "Native" && proof.Key = context.Key
+            && proof.Thread = context.Thread && proof.Epoch = this.LearningTracker.Epoch && RegExMatch(text, "^[\s,]+\z"))
+    }
+
+    ScheduleInputRefresh(early := false) {
+        ; Subsequent keys may supersede the candidate list but may not postpone
+        ; the one pending verification of an already observed word boundary.
+        if this.EarlyLearningRefresh
+            return
+        this.EarlyLearningRefresh := early
+        SetTimer this.RefreshCallback, (early ? -1 : -this.Config.DebounceMs)
     }
 
     BindExcelEditor(context) {
@@ -245,9 +266,23 @@ class EacApplication {
         if vk = 8 {
             this.LastInputAt := A_TickCount
             this.Tracker.Backspace()
-            this.LearningTracker.Reset(), this.Pending := []
+            proof := this.LearningField
+            context := proof ? this.CurrentContext() : false
+            if proof && context && !(this.InputModifierMask | this.Modifiers()) && context.Key = proof.Key
+                && context.Thread = proof.Thread && this.LearningTracker.Epoch = proof.Epoch
+                && this.LearningTracker.UnitStart = proof.UnitStart && this.LearningTracker.Backspace() {
+                this.LearningCorrection := proof
+                ; Do not replay Feed: earlier pending units retain their offsets.
+                retained := []
+                for observation in this.Pending {
+                    if observation.HasOwnProp("Journal") && observation.Epoch = proof.Epoch
+                        && observation.End <= this.LearningTracker.Total
+                        retained.Push(observation)
+                }
+                this.Pending := retained
+            } else this.ResetLearning()
             this.Hide()
-            SetTimer this.RefreshCallback, -this.Config.DebounceMs
+            this.ScheduleInputRefresh()
             return
         }
         if vk = 13 || vk = 9 {
@@ -257,7 +292,7 @@ class EacApplication {
                 ; Learning waits for OnChar's actual newline/tab. Never invent
                 ; a space that is absent from the input field (e.g. Submit).
                 this.Hide()
-                SetTimer this.RefreshCallback, -this.Config.DebounceMs
+                this.ScheduleInputRefresh()
             }
             return
         }
@@ -529,6 +564,8 @@ class EacApplication {
 
     Refresh(recoveredSnapshot := false, recoveredGeneration := -1) {
         EacHangWatch.Trace(2)
+        earlyLearning := this.EarlyLearningRefresh
+        this.EarlyLearningRefresh := false
         if this.Sending || this.Accepting
             return
         this.NoDateCandidate := false
@@ -549,6 +586,8 @@ class EacApplication {
             snapshot := recoveredSnapshot ? recoveredSnapshot : this.Snapshot(&retryTarget)
             if generation != this.Tracker.Generation
                 return ; a newer input callback already armed its own refresh
+            if this.LearningCorrection && !this.MatchesLearningField(snapshot, this.LearningCorrection)
+                this.ResetLearning()
             if !snapshot || (this.Tracker.ContextKey != "" && snapshot.Context.Key != this.Tracker.ContextKey) {
                 if !snapshot && (this.SafetyReason = "TextChanged" || this.SafetyReason = "UnknownIME") {
                     if retryTarget {
@@ -588,7 +627,13 @@ class EacApplication {
                 this.Reset()
                 return
             }
+            this.RememberLearningField(snapshot)
             this.FlushLearning(snapshot)
+            if this.LearningCorrection && !this.Pending.Length
+                && this.LearningTracker.UnitStart != this.LearningCorrection.UnitStart
+                this.LearningCorrection := false
+            if earlyLearning && this.Pending.Length
+                this.ScheduleInputRefresh() ; one ordinary retry if publication lagged
             if !snapshot.Policy.Enabled {
                 this.Hide()
                 this.Items := [], this.Target := false
@@ -604,7 +649,7 @@ class EacApplication {
                 } else {
                     this.Hide()
                     this.Tracker.Word := prefix := actual
-                    this.LearningTracker.Reset(), this.Pending := []
+                    this.ResetLearning()
                     this.LearningTracker.Feed(actual, snapshot.Context.Key)
                     this.Tracker.Learned := false
                     this.ReconcileCount += 1
@@ -768,6 +813,33 @@ class EacApplication {
             }
             this.Pending := merged
         } finally Critical previousCritical
+    }
+
+    MatchesLearningField(snapshot, proof) => snapshot && snapshot.Policy.Learning
+        && snapshot.Context.Key = proof.Key && snapshot.Context.Thread = proof.Thread && snapshot.Ime.Key = proof.ImeKey
+        && this.LearningTracker.Epoch = proof.Epoch && EacFieldGuard.SameTarget(snapshot.Field, proof)
+
+    RememberLearningField(snapshot) {
+        tracker := this.LearningTracker
+        if !snapshot.Policy.Learning || tracker.ContextKey != snapshot.Context.Key
+            || !snapshot.HasOwnProp("Ime") || !snapshot.Context.HasOwnProp("Thread")
+            || !(snapshot.Ime.Reason = "ENG" || snapshot.Ime.Reason = "IMEClosed") {
+            this.LearningField := false
+            return
+        }
+        field := snapshot.Field
+        if this.LearningField && this.LearningField.Epoch = tracker.Epoch
+            && !this.MatchesLearningField(snapshot, this.LearningField) {
+            this.ResetLearning()
+            return
+        }
+        if tracker.MatchesTail(field) {
+            ; Retain editor identity for later revisions, without caching field text.
+            this.LearningField := {Key:snapshot.Context.Key, Thread:snapshot.Context.Thread, ImeKey:snapshot.Ime.Key,
+                Epoch:tracker.Epoch, UnitStart:tracker.UnitStart,
+                Provider:field.HasOwnProp("Provider") ? field.Provider : "Native",
+                Identity:field.HasOwnProp("Identity") ? field.Identity : ""}
+        }
     }
 
     CanIntercept(binding, *) {
@@ -1131,7 +1203,7 @@ class EacApplication {
             if dateEdit {
                 this.Hide()
                 this.Tracker.Reset()
-                this.LearningTracker.Reset(), this.Pending := []
+                this.ResetLearning()
             } else {
                 this.Tracker.Word := prefix suffix
                 this.Tracker.Learned := true

@@ -110,6 +110,20 @@ class EacLearningTracker {
         }
         return completed
     }
+    Backspace() {
+        ; Keep only a deletion within the current unfinished, fully observed word.
+        if this.Suppressed || this.GuardStart < this.Total - StrLen(this.Tail)
+            || StrLen(this.Unit) != this.Total - this.UnitStart
+            || !RegExMatch(this.Unit, "^[A-Za-z]+\z")
+            return false
+        this.Tail := SubStr(this.Tail, 1, -1), this.Unit := SubStr(this.Unit, 1, -1)
+        this.Total -= 1
+        return true
+    }
+    MatchesTail(field) {
+        before := StrReplace(StrReplace(field.Before, "`r`n", "`n"), "`r", "`n")
+        return this.Tail != "" && SubStr(before, -StrLen(this.Tail)) == this.Tail
+    }
     Finish(completed) {
         if this.Suppressed || this.Unit = ""
             return
