@@ -26,6 +26,7 @@ class EacApplication {
     NoDateCandidate := false
     DateImeWatch := false
     DateImePolling := false
+    DateNavigationProof := false
     Accepting := false
     AcceptScopeKey := ""
     EnterLatched := false
@@ -243,6 +244,9 @@ class EacApplication {
     OnKeyDown(hook, vk, sc) {
         if this.Sending
             return
+        proof := this.DateNavigationProof
+        if proof && (proof.Used || proof.Binding.Vk != vk)
+            this.DateNavigationProof := false
         if vk = 0x2E && this.DeleteLatched
             return
         bit := this.ModifierBit(vk)
@@ -307,6 +311,7 @@ class EacApplication {
     }
 
     OnKeyUp(hook, vk, sc) {
+        this.DateNavigationProof := false
         bit := this.ModifierBit(vk)
         if bit
             this.InputModifierMask &= ~bit
@@ -842,6 +847,61 @@ class EacApplication {
         }
     }
 
+    HotkeyCondition(binding, hotkeyName := "") {
+        this.DateNavigationProof := false
+        date := this.DateCandidate()
+        target := this.Target
+        if hotkeyName = "" || !this.Visible || this.NavigationPending || this.Sending || this.Accepting
+            || !date || !date.TypedDate || !target || !target.Field.HasOwnProp("Identity")
+            || !(binding.Action = "next" || binding.Action = "previous")
+            || !(binding.Vk = 9 || binding.Vk = 0x26 || binding.Vk = 0x28)
+            || (binding.Modifiers & ~4) || this.Modifiers() != binding.Modifiers
+            return this.CanIntercept(binding)
+
+        proof := {Binding: binding, HotkeyName: hotkeyName, Generation: this.Tracker.Generation,
+            Target: target, Field: target.Field, Items: this.Items, Date: date, Selected: this.Selected,
+            Navigating: this.Navigating, Expanded: this.Expanded, At: 0, Used: false}
+        this.DateNavigationProof := proof
+        allowed := this.CanIntercept(binding)
+        if this.DateNavigationProof = proof {
+            if allowed && this.DateNavigationMatches(proof, binding, hotkeyName)
+                proof.At := A_TickCount
+            else
+                this.DateNavigationProof := false
+        }
+        return allowed
+    }
+
+    DateNavigationMatches(proof, binding, hotkeyName) {
+        return proof.Binding = binding && proof.HotkeyName == hotkeyName
+            && this.Visible && !this.NavigationPending && !this.Sending && !this.Accepting
+            && proof.Generation = this.Tracker.Generation && proof.Generation = this.ShownGeneration
+            && proof.Target = this.Target && proof.Field = this.Target.Field
+            && proof.Items = this.Items && proof.Date = this.DateCandidate()
+            && proof.Selected = this.Selected && proof.Navigating = this.Navigating && proof.Expanded = this.Expanded
+            && this.BindingPermitted(binding) && this.Modifiers() = binding.Modifiers
+    }
+
+    RecheckDateNavigation(binding, hotkeyName) {
+        proof := this.DateNavigationProof
+        if !proof
+            return false
+        if !proof.At || proof.Used || A_TickCount - proof.At > 50
+            || !this.DateNavigationMatches(proof, binding, hotkeyName) {
+            this.DateNavigationProof := false
+            return false
+        }
+        ; Only movement of the existing selection can use this proof. Confirm
+        ; still reads the current text and caret independently.
+        proof.Used := true
+        try return this.NavigationTargetValid(binding) && this.DateNavigationProof = proof
+            && A_TickCount - proof.At <= 50 && this.DateNavigationMatches(proof, binding, hotkeyName)
+        finally {
+            if this.DateNavigationProof = proof
+                this.DateNavigationProof := false
+        }
+    }
+
     CanIntercept(binding, *) {
         if binding.Vk = 9
             this.LastTabDecision := 1
@@ -984,7 +1044,9 @@ class EacApplication {
             this.Expanded := true
     }
 
-    Action(binding, *) {
+    Action(binding, hotkeyName := "", *) {
+        if hotkeyName = ""
+            this.DateNavigationProof := false
         if this.CanDeferTab(binding) {
             this.LastTabDecision := 8
             if this.QueuedNavigation.Length < 32
@@ -1029,7 +1091,7 @@ class EacApplication {
                     this.Reset()
                 return
             }
-            if !this.CanIntercept(binding)
+            if !this.RecheckDateNavigation(binding, hotkeyName) && !this.CanIntercept(binding)
                 return
         }
         if binding.Action = "cancel" {
@@ -1053,6 +1115,7 @@ class EacApplication {
     }
 
     ClearSelection() {
+        this.DateNavigationProof := false
         this.Selected := 0, this.Navigating := false, this.Expanded := false
     }
     DateCandidate() {
@@ -1282,7 +1345,7 @@ class EacApplication {
             binding := {Key: key, Action: definition[2], Number: definition.Length >= 3 ? definition[3] : 0,
                 StyleOnly: definition.Length >= 4 ? definition[4] : false,
                 Vk: GetKeyVK(match[2]), Modifiers: mask}
-            binding.Condition := ObjBindMethod(this, "CanIntercept", binding)
+            binding.Condition := ObjBindMethod(this, "HotkeyCondition", binding)
             bindings.Push(binding)
         }
         return bindings

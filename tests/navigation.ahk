@@ -136,6 +136,54 @@ app.Items[1] := {Norm: "replacement", Learned: true}
 app.Action(bindings["^delete"])
 Assert(app.Forgot = 2, "row replacement between condition and action never deletes replacement")
 app.ReleaseDelete()
+dateApp := DateNavigationApp()
+dateTab := false, dateDown := false
+for binding in dateApp.BuildBindings() {
+    if binding.Key = "Tab"
+        dateTab := binding
+    if binding.Key = "Down"
+        dateDown := binding
+}
+for pair in [[dateTab, "$Tab"], [dateDown, "$Down"]] {
+    dateApp.ReadyDate()
+    Assert(pair[1].Condition.Call(pair[2]) && dateApp.FullChecks = 1, "date HotIf performs one full check")
+    dateApp.Action(pair[1], pair[2])
+    Assert(dateApp.Selected = 1 && dateApp.FullChecks = 1 && dateApp.FocusChecks = 1,
+        "the same date navigation key does not repeat the full check")
+    dateApp.Action(pair[1], pair[2])
+    Assert(dateApp.Selected = 2 && dateApp.FullChecks = 2 && dateApp.FocusChecks = 1,
+        "a navigation proof is used only once")
+}
+for change in ["direct", "key", "modifier", "expiry", "release", "generation", "field", "items", "row", "focus", "ime", "during focus", "nested action"] {
+    dateApp.ReadyDate()
+    Assert(dateTab.Condition.Call("$Tab"), "date preflight succeeds before " change)
+    hotkeyName := "$Tab"
+    switch change {
+        case "direct": hotkeyName := ""
+        case "key": hotkeyName := "$Down"
+        case "modifier": dateApp.ModifierState := 4
+        case "expiry": dateApp.DateNavigationProof.At -= 51
+        case "release": dateApp.OnKeyUp(0, dateTab.Vk, 0)
+        case "generation": dateApp.Tracker.Generation += 1
+        case "field": dateApp.Target.Field := dateApp.Target.Field.Clone()
+        case "items": dateApp.Items := dateApp.Items.Clone()
+        case "row": dateApp.Selected := 1
+        case "focus": dateApp.FocusKey := "elsewhere"
+        case "ime": dateApp.Ime.Allowed := false
+        case "during focus": dateApp.DuringFocus := (*) => dateApp.Items := dateApp.Items.Clone()
+        case "nested action": dateApp.DuringFocus := (*) => dateApp.Action(dateTab, "$Tab")
+    }
+    dateApp.Action(dateTab, hotkeyName)
+    Assert(dateApp.FullChecks = (change = "nested action" ? 3 : 2) && !dateApp.DateNavigationProof,
+        "unsafe or unavailable shared proof takes the full path after " change)
+    if change = "focus" || change = "ime"
+        Assert(!dateApp.Selected, "lost focus or IME leaves no selected row")
+}
+dateApp.ReadyDate(), dateApp.DuringFull := (*) => dateApp.OnKeyUp(0, dateTab.Vk, 0)
+Assert(dateTab.Condition.Call("$Tab") && !dateApp.DateNavigationProof, "invalidation during HotIf never publishes a proof")
+dateApp.Action(dateTab, "$Tab")
+Assert(dateApp.FullChecks = 2, "a condition interrupted before publication uses the normal action check")
+
 FileAppend "PASS navigation_checks=" Checks " AHK=" A_AhkVersion "`n", "*"
 ExitApp 0
 
@@ -215,4 +263,33 @@ class NavigationGui {
 class NavigationIme {
     Allowed := true
     GetState(context) => {Allowed: this.Allowed, Key: "test", Reason: this.Allowed ? "IMEClosed" : "NativeIMEPriority"}
+}
+
+class DateNavigationApp extends NavigationApp {
+    ReadyDate() {
+        this.Ready(), this.DateNavigationProof := false
+        this.Tracker.Reset(), this.Tracker.Feed("/3", "test"), this.ShownGeneration := this.Tracker.Generation
+        this.Items := [{DateToken: "/3", TypedDate: true}, {DateToken: "/3", TypedDate: true}]
+        this.Target.Field := {Identity: "editor", Provider: "UIA"}
+        this.FullChecks := 0, this.FocusChecks := 0, this.ModifierState := 0, this.FocusKey := "test"
+        this.DuringFull := false, this.DuringFocus := false
+    }
+    CurrentContext() => {Key: this.FocusKey}
+    Modifiers() => this.ModifierState
+    CanIntercept(binding, *) {
+        this.FullChecks += 1
+        callback := this.DuringFull, this.DuringFull := false
+        if callback
+            callback()
+        return this.FocusKey = this.Target.Context.Key && this.Ime.Allowed
+    }
+    FocusedTarget(field, context) {
+        this.FocusChecks += 1
+        callback := this.DuringFocus, this.DuringFocus := false
+        if callback
+            callback()
+        return true
+    }
+    RenderSelection() {
+    }
 }
