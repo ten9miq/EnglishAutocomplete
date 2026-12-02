@@ -291,6 +291,7 @@ RunDateTimeTests() {
     for binding in App.KeyBindings
         bindings[StrLower(binding.Key)] := binding
     RunDateIdleTests()
+    RunDateImeTests()
     Prepare()
     EnterDateFixtureText("yes")
     Assert(App.Visible && App.Selected = 0 && App.CandidateCount() = 5, "bare date alias starts with five unselected candidates")
@@ -316,7 +317,7 @@ RunDateTimeTests() {
         Assert(TestEdit.Value == "prefix " expected " tail", "date edit preserves neighboring text " pair[1])
     }
 
-    for entry in [["abc", "/3", "）tail", 4], ["予定：", "3", "、次", 5], ["（", "11/3", "）", 7],
+    for entry in [["abc", "/3", "）tail", 4], ["予定", "3", "、次", 5], ["（", "11/3", "）", 7],
         ["（", "/03", "）", 8]] {
         Prepare()
         TestEdit.Value := entry[3]
@@ -329,7 +330,7 @@ RunDateTimeTests() {
             App.Action(bindings["tab"])
         Assert(App.Selected = entry[4] && App.CandidateCount() = (entry[4] < 5 ? 5 : 9),
             "date selection expands at the initial row limit")
-        Assert(!App.CanIntercept(bindings["1"]), "selected short date leaves plain numbers as input")
+        Assert(App.CanIntercept(bindings["1"]), "selected short date allows a visible number")
         expected := App.Items[entry[4]].Word
         CommitFixtureDate()
         Assert(TestEdit.Value == entry[1] expected entry[3], "chosen short format replaces only the date")
@@ -345,6 +346,20 @@ RunDateTimeTests() {
     App.Action(bindings["^!5"])
     Sleep 100
     Assert(TestEdit.Value == "既存" expected "）", "direct selection inserts the compact format in the fixture")
+
+    for key in ["2", "{Numpad2}"] {
+        Prepare()
+        TypeFixture("/3")
+        Assert(!App.CanIntercept(bindings["2"]) && !App.CanIntercept(bindings["numpad2"]),
+            "unselected date leaves both number rows to the editor")
+        expected := App.Items[2].Word
+        SendFixture("{Tab}")
+        Sleep 100
+        Assert(App.Selected = 1, "actual Tab selects a date without editing text")
+        SendFixture(key)
+        Sleep 100
+        Assert(!App.Visible && TestEdit.Value == expected, "actual date number commits the requested row " key)
+    }
 
     Prepare()
     TypeFixture("2026/12/03(/3")
@@ -392,9 +407,11 @@ RunDateTimeTests() {
     Prepare()
     EnterDateFixtureText("20261129")
     App.Action(bindings["tab"])
-    Assert(!App.CanIntercept(bindings["1"]) && !App.CanIntercept(bindings["numpad1"]), "selected date never captures unmodified digits")
-    EnterDateFixtureText("1")
-    Assert(!App.Visible && TestEdit.Value == "202611291", "next digit is normal text and invalidates the date")
+    Assert(App.CanIntercept(bindings["1"]) && !App.CanIntercept(bindings["2"])
+        && !App.CanIntercept(bindings["numpad2"]), "only the one displayed date row can be confirmed")
+    SendFixture("2")
+    Sleep 120
+    Assert(!App.Visible && TestEdit.Value == "202611292", "an undisplayed number remains ordinary input")
     Prepare()
     EnterDateFixtureText("1")
     first := App.Items[1].Word
@@ -558,6 +575,100 @@ RunDateIdleTests() {
                 "typing or Backspace resumes UIA field reads")
         }
     } finally App.DateTestUia := useUia
+}
+
+RunDateImeTests() {
+    global App, TestEdit, Other
+    liveIme := App.Ime, useUia := App.DateTestUia
+    App.Ime := modeledIme := DateFixtureIme()
+    try {
+        for provider in ["Native", "UIA"] {
+            Prepare()
+            App.DateTestUia := provider = "UIA"
+            ArmDateImeFixture(modeledIme, "3")
+            App.OnKeyDown(0, 0x1D, 0x7B)
+            Assert(App.DateImeWatch && !App.Visible, "Muhenkan leaves native conversion active in " provider)
+            SetUnobservedDateFixtureText("予定3")
+            modeledIme.Open := false
+            App.Tick() ; no second Muhenkan notification or OnChar required
+            Assert(App.Visible && App.Selected = 0 && App.Items[1].DateToken == "3" && !App.DateImeWatch,
+                "IME close restores the date without a new key in " provider)
+            expected := App.Items[1].Word
+            App.Selected := 1
+            CommitFixtureDate()
+            Assert(TestEdit.Value == "予定" expected, "recovered date replaces only the digits in " provider)
+        }
+
+        App.DateTestUia := false
+        Prepare()
+        ArmDateImeFixture(modeledIme, "20261129")
+        App.OnKeyDown(0, 13, 0x1C)
+        modeledIme.Open := false
+        App.PollDateIme()
+        Assert(!App.Visible && App.DateImeWatch.OffAt, "IME close waits for delayed editor publication")
+        SetUnobservedDateFixtureText("20261129")
+        App.PollDateIme()
+        Assert(App.Visible && App.Items[1].Word == "20261129(日)", "delayed publication yields a valid eight-digit date")
+        SetUnobservedDateFixtureText("20261128")
+        App.Selected := 1
+        Assert(!App.Commit() && TestEdit.Value == "20261128", "changed editor text cancels recovered date acceptance")
+
+        for text in ["予定１３", "予定13", "予定3件", "https://example/予定3"] {
+            Prepare()
+            ArmDateImeFixture(modeledIme, "3")
+            SetUnobservedDateFixtureText(text, text = "予定3件" ? 3 : -1)
+            modeledIme.Open := false
+            App.Tick()
+            Assert(!App.Visible && TestEdit.Value == text, "unverified or unsafe IME date stays unchanged " text)
+        }
+
+        Prepare()
+        ArmDateImeFixture(modeledIme, "3")
+        Other.Focus()
+        modeledIme.Open := false
+        App.Tick()
+        Assert(!App.Visible && !App.DateImeWatch, "IME recovery cannot carry over to another field")
+
+        Prepare()
+        ArmDateImeFixture(modeledIme, "3")
+        SetUnobservedDateFixtureText("3")
+        App.DateImeWatch.Expires := A_TickCount - 1
+        modeledIme.Open := false
+        App.Tick()
+        Assert(!App.Visible && !App.DateImeWatch, "expired observation cannot restore a date")
+
+        Prepare()
+        ArmDateImeFixture(modeledIme, "3")
+        modeledIme.Known := false
+        App.Tick()
+        Assert(!App.Visible && !App.DateImeWatch, "unknown IME state cancels recovery")
+    } finally {
+        App.Reset()
+        App.DateTestUia := useUia
+        App.Ime := liveIme
+    }
+}
+
+ArmDateImeFixture(ime, digits) {
+    global App
+    ime.Open := true, ime.Known := true
+    snapshots := App.SnapshotCalls
+    for digit in StrSplit(digits)
+        App.OnKeyDown(0, 0x30 + Integer(digit), 0)
+    App.PollDateIme()
+    Assert(App.DateImeWatch && App.DateImeWatch.Field && App.DateImeWatch.Digits == digits,
+        "only the identity of the composing field is captured " digits)
+    Assert(!App.Visible && App.SnapshotCalls = snapshots, "no editor text snapshot while waiting for IME close")
+}
+
+SetUnobservedDateFixtureText(text, position := -1) {
+    global FixtureGui, TestEdit
+    context := EacFieldGuard.Context()
+    Assert(context && context.Hwnd = FixtureGui.Hwnd && context.Focus = TestEdit.Hwnd,
+        "modeled IME result is limited to the disposable field")
+    TestEdit.Value := text
+    at := position < 0 ? StrLen(text) : position
+    SendMessage 0xB1, at, at, TestEdit.Hwnd
 }
 
 EnterDateFixtureText(text) {
@@ -762,6 +873,7 @@ class TestApplication extends EacApplication {
         this.Note("char=" text " prior=" this.Tracker.Word " mask=" this.InputModifierMask)
         super.OnChar(hook, text)
     }
+    DateImeFocus(context) => this.DateTestUia ? EacUiaFieldProvider.FocusIdentity(context) : super.DateImeFocus(context)
     Snapshot(&retryTarget := false) {
         this.SnapshotCalls += 1
         result := super.Snapshot(&retryTarget)
@@ -781,6 +893,19 @@ class TestApplication extends EacApplication {
         this.Note("reset word=" this.Tracker.Word " reason=" (this.HasOwnProp("SafetyReason") ? this.SafetyReason : "none") " caller=" StrSplit(Error().Stack, "`n")[2])
         this.LastReset := Error().Stack
         super.Reset()
+    }
+}
+
+class DateFixtureIme extends EacImeStateProvider {
+    NativePriority := true
+    Known := true
+    Open := true
+    ReadOpenState(context) => {Known: this.Known, Layout: 0x411, Open: this.Open,
+        Reason: this.Known ? (this.Open ? "IMEOpen" : "IMEClosed") : "UnknownIME"}
+    ReadState(context) {
+        state := this.ReadOpenState(context)
+        state.Mode := state.Open ? 0 : -1
+        return state
     }
 }
 

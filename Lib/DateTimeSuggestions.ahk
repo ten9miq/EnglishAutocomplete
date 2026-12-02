@@ -72,6 +72,11 @@ class EacDateTimeSuggestions {
                 && (!InStr(nearby, "/") || this.FollowsParenthesisAfterDate(left, nearby))
         if previous = ":" || previous = "："
             return offset = 1 || !RegExMatch(SubStr(left, -2, 1), "^[\p{N}:：]$")
+        if RegExMatch(token, "^[0-9]{1,2}\z") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$") {
+            ; A drive or UNC path can span whitespace before the Japanese name.
+            RegExMatch(left, "[^\r\n]*\z", &line)
+            return !this.HasPathMarker(line[0])
+        }
         return !!RegExMatch(previous, "^[\s(\[<{;!?、。！？；（［｛〔〈《「『【]$")
     }
 

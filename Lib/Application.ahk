@@ -21,6 +21,8 @@ class EacApplication {
     TextRetryAt := 0
     TextRetryTarget := false
     NoDateCandidate := false
+    DateImeWatch := false
+    DateImePolling := false
     Accepting := false
     AcceptScopeKey := ""
     EnterLatched := false
@@ -49,6 +51,7 @@ class EacApplication {
         this.Ime.NativePriority := true ; an open IME owns conversion and its keys
         this.RefreshCallback := ObjBindMethod(this, "Refresh")
         this.TickCallback := ObjBindMethod(this, "Tick")
+        this.DateImeCallback := ObjBindMethod(this, "PollDateIme")
         this.KeyBindings := []
         if start
             this.Start()
@@ -72,6 +75,7 @@ class EacApplication {
             this.Hook.Stop()
         SetTimer this.TickCallback, 0
         SetTimer this.RefreshCallback, 0
+        SetTimer this.DateImeCallback, 0
         this.Reset()
         for group in [this.KeyBindings, this.ReleaseBindings, this.MouseBindings] {
             for binding in group {
@@ -93,7 +97,7 @@ class EacApplication {
         ; every unconditional wheel callback counts toward A_MaxHotkeysPerInterval.
         ; Only cached state is inspected; no focus, IME, SQL, or app-text queries.
         return this.Visible || this.Tracker.Word != "" || this.Tracker.DateTail != "" || this.Tracker.Blocked
-            || this.Pending.Length || this.ExcelStart
+            || this.Pending.Length || this.ExcelStart || this.DateImeWatch
     }
 
     InstallMouse() {
@@ -117,6 +121,11 @@ class EacApplication {
     }
 
     Reset(*) {
+        this.DateImeWatch := false
+        this.ResetInput()
+    }
+
+    ResetInput() {
         this.NavigationPending := false, this.QueuedNavigation := [], this.QueuedAccept := false
         this.InputModifierMask := 0
         this.ExcelStart := false
@@ -155,7 +164,7 @@ class EacApplication {
                     && ((this.Navigating && this.Selected > 0) || (this.NavigationPending && this.QueuedNavigation.Length))
                     && (policy.Enter || policy.ImeStyleKeys))
                 return
-            if this.Navigating && policy.Keys && policy.ImeStyleKeys && !(dateCandidate && dateCandidate.TypedDate)
+            if this.Navigating && policy.Keys && policy.ImeStyleKeys
                 && RegExMatch(text, "^[1-9]$") && Integer(text) <= this.CandidateCount()
                 return ; the suppressed number key may notify before its action
         }
@@ -217,6 +226,7 @@ class EacApplication {
             return
         bit := this.ModifierBit(vk)
         if bit {
+            this.DateImeWatch := false
             this.InputModifierMask |= bit
             return
         }
@@ -226,6 +236,7 @@ class EacApplication {
                     && this.BindingPermitted(binding)
                     return
         }
+        this.ObserveDateImeKey(vk, sc)
         if this.InputModifierMask & 11 || GetKeyState("Ctrl") || GetKeyState("Alt")
             || GetKeyState("LWin") || GetKeyState("RWin") {
             this.Reset() ; copy/paste/undo/shortcuts invalidate observed text
@@ -253,9 +264,11 @@ class EacApplication {
         ; Delete/navigation, IME keys, layout switch, escape, function keys.
         if vk = 0x2E || (vk >= 0x21 && vk <= 0x28) || vk = 0x1B
             || (vk >= 0x15 && vk <= 0x1F) || (vk >= 0x70 && vk <= 0x87)
-            || (vk >= 0xF0 && vk <= 0xF4)
-            || vk = 0x5B || vk = 0x5C
-            this.Reset()
+            || (vk >= 0xF0 && vk <= 0xF4) || vk = 0x5B || vk = 0x5C {
+            if this.DateImeWatch
+                this.ResetInput()
+            else this.Reset()
+        }
     }
 
     OnKeyUp(hook, vk, sc) {
@@ -274,6 +287,145 @@ class EacApplication {
         if vk = 0x5B || vk = 0x5C
             return 8
         return 0
+    }
+
+    ObserveDateImeKey(vk, sc) {
+        watch := this.DateImeWatch
+        now := A_TickCount
+        if watch && (watch.OffAt || now >= watch.Expires)
+            this.DateImeWatch := watch := false
+        digit := (vk >= 0x30 && vk <= 0x39) ? vk - 0x30 : (vk >= 0x60 && vk <= 0x69) ? vk - 0x60 : -1
+        if !watch && digit < 0
+            return
+        if !this.Config.Enabled || (this.InputModifierMask | this.Modifiers()) {
+            this.DateImeWatch := false
+            return
+        }
+        if digit < 0 {
+            ; These keys remain native. In particular, another hook may consume
+            ; Muhenkan, so this event can extend the watch but never arms it.
+            if watch && (sc = 0x7B || sc = 0x29 || vk = 0x1C || vk = 0x1D || vk = 0x79
+                || (vk = 13 && watch.Field)) {
+                watch.Expires := now + 10000
+            } else this.DateImeWatch := false
+            return
+        }
+        context := this.CurrentContext()
+        if !context {
+            this.DateImeWatch := false
+            return
+        }
+        if watch && context.Key = watch.Context.Key && context.Thread = watch.Context.Thread {
+            ; Retain one character past the longest supported digit-only date.
+            watch.Digits := SubStr(watch.Digits digit, 1, 9)
+            watch.Revision += 1
+            watch.Expires := now + 10000
+            return
+        }
+        this.DateImeWatch := {Context: context, Digits: String(digit), Expires: now + 10000,
+            Revision: 0, Field: false, Layout: 0, OffAt: 0}
+        SetTimer this.DateImeCallback, -1
+    }
+
+    DateImeFocus(context) => EacFieldGuard.FocusIdentity(context)
+
+    PollDateIme() {
+        watch := this.DateImeWatch
+        if !watch || this.DateImePolling || this.Sending || this.Accepting
+            return false
+        this.DateImePolling := true
+        try {
+            revision := watch.Revision
+            context := this.CurrentContext()
+            if !this.Config.Enabled || A_TickCount >= watch.Expires || !context
+                || context.Key != watch.Context.Key || context.Thread != watch.Context.Thread {
+                if this.DateImeWatch = watch
+                    this.DateImeWatch := false
+                return false
+            }
+            ime := this.Ime.ReadOpenState(context)
+            if this.DateImeWatch != watch || watch.Revision != revision
+                return false
+            if !ime.Known || (ime.Layout & 0xFFFF) != 0x411 || (watch.Field && ime.Layout != watch.Layout) {
+                this.DateImeWatch := false
+                return false
+            }
+            if !watch.Field {
+                policy := false
+                if ime.Open
+                    try policy := this.Config.Policy(WinGetProcessName("ahk_id " context.Hwnd))
+                if !policy || !policy.Enabled {
+                    this.DateImeWatch := false
+                    return false
+                }
+                field := this.DateImeFocus(context) ; identity only while composing
+                if this.DateImeWatch = watch && watch.Revision = revision {
+                    if field
+                        watch.Field := field, watch.Layout := ime.Layout
+                    else this.DateImeWatch := false
+                }
+                return false
+            }
+            if ime.Open {
+                if watch.OffAt
+                    this.DateImeWatch := false ; the IME reopened during recovery
+                return false
+            }
+            if !watch.OffAt
+                watch.OffAt := A_TickCount
+            if A_TickCount - watch.OffAt >= 350 {
+                this.DateImeWatch := false
+                return false
+            }
+            date := EacDateTimeSuggestions.Describe(watch.Digits)
+            if !date || !EacDateTimeSuggestions.TypedStamp(date, A_Now) {
+                this.DateImeWatch := false
+                return false
+            }
+            retryTarget := false
+            snapshot := this.Snapshot(&retryTarget)
+            if this.DateImeWatch != watch || watch.Revision != revision
+                return false
+            field := snapshot ? snapshot.Field : retryTarget
+            if field && (field.Context.Key != context.Key || !EacFieldGuard.SameTarget(field, watch.Field)) {
+                this.DateImeWatch := false
+                return false
+            }
+            if snapshot && (!snapshot.Policy.Enabled || snapshot.Ime.Reason != "IMEClosed"
+                || snapshot.Ime.Layout != ime.Layout) {
+                this.DateImeWatch := false
+                return false
+            }
+            if snapshot && EacDateTimeSuggestions.ObservedTypedToken(field, watch.Digits) == watch.Digits {
+                if !EacDateTimeSuggestions.MatchesTyped(field, watch.Digits) {
+                    this.DateImeWatch := false
+                    return false
+                }
+                previousCritical := A_IsCritical
+                Critical "On"
+                try {
+                    if this.DateImeWatch != watch || watch.Revision != revision
+                        || A_TickCount - watch.OffAt >= 350 || A_TickCount >= watch.Expires
+                        return false
+                    this.DateImeWatch := false
+                    this.ResetInput()
+                    this.Tracker.ContextKey := context.Key
+                    this.Tracker.SetDateTail(watch.Digits)
+                    generation := this.Tracker.Generation
+                } finally Critical previousCritical
+                this.Refresh(snapshot, generation)
+                return true
+            }
+            ; An OFF transition can precede publication of the committed text.
+            if snapshot || this.SafetyReason = "TextChanged"
+                SetTimer this.DateImeCallback, -this.Config.DebounceMs
+            else this.DateImeWatch := false
+        } catch as err {
+            this.RuntimeFault(err, "date-ime")
+        } finally {
+            this.DateImePolling := false
+        }
+        return false
     }
 
     Snapshot(&retryTarget := false) {
@@ -328,6 +480,8 @@ class EacApplication {
         EacHangWatch.Trace(4)
         if !this.Config.Enabled
             return
+        if this.DateImeWatch && this.PollDateIme()
+            return
         if this.Tracker.Word = "" && this.Tracker.DateRun = "" && !this.Visible && !this.Pending.Length
             return ; no caret or UIA work while idle
         emptyDate := this.NoDateCandidate
@@ -373,13 +527,15 @@ class EacApplication {
         this.Refresh()
     }
 
-    Refresh() {
+    Refresh(recoveredSnapshot := false, recoveredGeneration := -1) {
         EacHangWatch.Trace(2)
         if this.Sending || this.Accepting
             return
         this.NoDateCandidate := false
         try {
             generation := this.Tracker.Generation
+            if recoveredSnapshot && recoveredGeneration != generation
+                return
             if this.ExcelStart {
                 context := this.CurrentContext()
                 if context && context.Key = this.ExcelStart.Key && A_TickCount - this.ExcelStart.Tick <= 350 {
@@ -390,7 +546,7 @@ class EacApplication {
                     this.BindExcelEditor(context)
             }
             retryTarget := false
-            snapshot := this.Snapshot(&retryTarget)
+            snapshot := recoveredSnapshot ? recoveredSnapshot : this.Snapshot(&retryTarget)
             if generation != this.Tracker.Generation
                 return ; a newer input callback already armed its own refresh
             if !snapshot || (this.Tracker.ContextKey != "" && snapshot.Context.Key != this.Tracker.ContextKey) {
@@ -414,7 +570,9 @@ class EacApplication {
                     SetTimer this.RefreshCallback, -this.Config.DebounceMs
                     return
                 }
-                this.Reset()
+                if !snapshot && this.SafetyReason = "NativeIMEPriority" && this.DateImeWatch
+                    this.ResetInput()
+                else this.Reset()
                 return
             }
             this.TextRetryAt := 0
@@ -668,7 +826,8 @@ class EacApplication {
         allowed := snapshot && snapshot.Context.Key = this.Target.Context.Key
             && snapshot.Ime.Key = this.Target.Ime.Key
             && EacFieldGuard.SameTarget(snapshot.Field, this.Target.Field)
-            && ((binding.Action != "forget" && !snapshot.Field.HasOwnProp("Identity"))
+            && ((binding.Action != "forget" && !(binding.Action = "number" && dateCandidate)
+                && !snapshot.Field.HasOwnProp("Identity"))
                 || EacFieldGuard.SamePosition(snapshot.Field, this.Target.Field))
             && (dateCandidate && binding.Action != "forget" ? this.DateInputMatches(snapshot.Field, dateCandidate)
                 : EacFieldGuard.Matches(snapshot.Field, this.Tracker.Word))
@@ -685,8 +844,7 @@ class EacApplication {
         if binding.StyleOnly && !policy.ImeStyleKeys
             return false
         if binding.Action = "number" && binding.Modifiers = 0 {
-            dateCandidate := this.DateCandidate()
-            if !this.Navigating || binding.Number > this.CandidateCount() || (dateCandidate && dateCandidate.TypedDate)
+            if !this.Navigating || binding.Number > this.CandidateCount()
                 return false
         }
         if binding.Vk = 9 && (binding.Modifiers & ~4) = 0 && !policy.ImeStyleKeys && !policy.Tab

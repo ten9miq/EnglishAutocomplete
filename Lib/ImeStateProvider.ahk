@@ -42,10 +42,21 @@ class EacImeStateProvider {
     }
 
     ReadState(context) {
+        state := this.ReadOpenState(context)
+        if !state.Known
+            return state
+        mode := -1
+        if state.Open && !this.NativePriority && !this.Read(state.ImeWindow, 1, &mode)
+            return {Known: false, Reason: "UnknownConversionMode", Layout: state.Layout}
+        state.Mode := mode
+        return state
+    }
+
+    ReadOpenState(context) {
         hkl := DllCall("GetKeyboardLayout", "UInt", context.Thread, "Ptr")
         language := hkl & 0xFFFF
         if (language & 0x3FF) = 9
-            return {Known: true, Reason: "ENG", Layout: hkl, Open: 0, Mode: -1}
+            return {Known: true, Reason: "ENG", Layout: hkl, Open: 0}
         if language != 0x411
             return {Known: false, Reason: "UnknownLayout", Layout: hkl}
         ime := DllCall("imm32\ImmGetDefaultIMEWnd", "Ptr", context.Focus, "Ptr")
@@ -57,11 +68,8 @@ class EacImeStateProvider {
             this.LastFailure := 2 | (this.LastQueryError << 8)
             return {Known: false, Reason: "UnknownIME", Layout: hkl}
         }
-        mode := -1
-        if open && !this.Read(ime, 1, &mode)
-            return {Known: false, Reason: "UnknownConversionMode", Layout: hkl}
         return {Known: true, Reason: open ? "IMEOpen" : "IMEClosed", Layout: hkl,
-            Open: !!open, Mode: mode}
+            Open: !!open, ImeWindow: ime}
     }
 
     IsCurrent(context) {

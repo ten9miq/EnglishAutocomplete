@@ -626,6 +626,32 @@ class EacUiaFieldProvider {
     static BoundsEnd := 0
     static BoundsFlags := 0
     static FocusStage := 0
+    static FocusIdentity(context) {
+        if this.Busy
+            return false
+        this.Busy := true
+        api := this.Api
+        api.Begin()
+        try {
+            element := api.FocusedElement(context, false, &virtualFocus)
+            type := api.Property(element, 30003, 3)
+            if (type != 50004 && type != 50003 && type != 50030)
+                || (!api.Property(element, 30008, 11) && !virtualFocus) || !api.AncestorMatches(element, context)
+                return false
+            identity := api.Identity(element)
+            current := api.FocusedElement(context, element)
+            native := api.Context()
+            if !native || native.Key != context.Key || !api.Same(element, current)
+                return false
+            return {Context: context, Identity: identity, Provider: "UIA"}
+        } catch {
+            return false
+        } finally {
+            api.Deadline := 0
+            this.Busy := false
+        }
+    }
+
     static Read(context, &retryTarget := false) {
         retryTarget := false
         if this.Busy

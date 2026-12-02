@@ -38,7 +38,7 @@ class EacFieldGuard {
             ; frameworks may publish the same verifiable UIA Edit contract.
             ; Keep native controls on their stricter native path: a rejected
             ; password/readonly Edit must never fall through to another provider.
-            if !RegExMatch(cls, "i)^(?:Edit|RichEdit(?:20[AW]|50[AW]|D2DPT)?)$")
+            if !this.IsNativeEditor(cls)
                 return EacUiaFieldProvider.Read(context, &retryTarget)
             style := WinGetStyle("ahk_id " context.Focus)
             if style & 0x820 ; ES_PASSWORD or ES_READONLY
@@ -65,6 +65,20 @@ class EacFieldGuard {
             ; Retain only the local token neighborhood, never the whole field.
             return {Before: SubStr(value, Max(1, start - 127), Min(128, start)), After: SubStr(value, start + 1, 1),
                 Position: start, Context: context}
+        }
+        return false
+    }
+
+    static IsNativeEditor(cls) => RegExMatch(cls, "i)^(?:Edit|RichEdit(?:20[AW]|50[AW]|D2DPT)?)$")
+
+    static FocusIdentity(context) {
+        try {
+            cls := WinGetClass("ahk_id " context.Focus)
+            if cls = "SakuraView182"
+                return {Context: context, Provider: "Sakura182"}
+            if this.IsNativeEditor(cls)
+                return {Context: context, Provider: "Native"}
+            return EacUiaFieldProvider.FocusIdentity(context)
         }
         return false
     }
