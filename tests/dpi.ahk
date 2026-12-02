@@ -39,6 +39,7 @@ try {
 }
 Assert(EacSuggestionGui.SingleLine("a`r`nb`t&c") == "a  b &c", "native static labels cannot wrap via newlines/tabs")
 
+TestUnchangedPopup()
 previous := EacDpi.Enter()
 try {
     Loop MonitorGetCount() {
@@ -148,6 +149,115 @@ TestSpacing(dpi, textHeight) {
     clipped := EacSuggestionGui.Layout(cramped, anchor, 300, textHeight, 9, Settings, 9)
     Assert(clipped.Y >= cramped.Top && clipped.Y + clipped.Height <= cramped.Bottom,
         "insufficient vertical space clamps popup inside work area " dpi)
+}
+
+TestUnchangedPopup() {
+    config := {FontSize: 11, MaxCandidates: 9, ShowTranslation: true, OffsetX: 0, OffsetY: 24}
+    popup := CountedPopup(config)
+    area := EacDpi.GetOwnPropDesc("MonitorAreaAt"), probe := EacDpi.GetOwnPropDesc("ProbeMonitorDpi")
+    EacDpi.DefineProp("MonitorAreaAt", {Call: (_, x, y) => DpiFixture.Area()})
+    EacDpi.DefineProp("ProbeMonitorDpi", {Call: (_, area) => DpiFixture.Probe()})
+    try {
+        items := [{Word: "alpha", Translation: "translation", Learned: true}, {Word: "beta", Translation: ""}]
+        anchor := {X: 300, Y: 300, Top: 285, Bottom: 300}
+        popup.Show(items, 1, anchor, 2)
+        firstLayout := popup.LastLayout
+        Loop 10
+            popup.Show(items, 1, anchor, 2)
+        Assert(popup.Measures = 1 && popup.Window.Shows = 1 && DpiFixture.Probes = 1
+            && popup.LastLayout = firstLayout, "unchanged frames do not probe DPI, measure or show")
+        items[1] := {Word: "alpha", Translation: "translation", Learned: true}
+        popup.Show(items, 1, anchor, 2)
+        Assert(popup.Window.Shows = 1 && popup.DeleteItem = items[1], "matching rows replace the logical delete target")
+
+        popup.Hide()
+        popup.Show(items, 1, anchor, 2)
+        Assert(popup.Window.Shows = 2 && DpiFixture.Probes = 1, "show after hide redraws using still-valid DPI")
+        popup.Show(items, 2, anchor, 1)
+        Assert(popup.Window.Shows = 3 && popup.LastLayout.Rows = 1 && !popup.DeleteItem,
+            "selection and row count invalidate the frame")
+        items[1].Word := "new text"
+        popup.Show(items, 2, anchor, 1)
+        Assert(popup.Window.Shows = 4 && popup.Labels[1].Text = "new text    translation", "in-place text change redraws")
+        config.ShowTranslation := false, config.FontSize := 12, config.OffsetX := 14
+        anchor.Bottom += 20
+        popup.Show(items, 2, anchor, 1)
+        Assert(popup.Window.Shows = 5 && popup.FontSize = 12 && popup.Labels[1].Text = "new text"
+            && popup.LastLayout.Y > anchor.Bottom && DpiFixture.Probes = 1, "font, translation, offset and caret changes redraw")
+
+        DpiFixture.WorkBottom := 450
+        EacDpi.OnDisplayMessage(0x002F, 0, 0x001A)
+        popup.Show(items, 2, anchor, 1)
+        Assert(popup.Window.Shows = 6 && popup.LastLayout.Surface.Bottom = 450 && DpiFixture.Probes = 1,
+            "taskbar work-area changes recompute layout without probing DPI")
+        beforeScale := popup.LastLayout.RowHeight
+        DpiFixture.Dpi := 192
+        EacDpi.OnDisplayMessage(192, 0, 0x02E0)
+        popup.Show(items, 2, anchor, 1)
+        Assert(popup.Window.Shows = 7 && DpiFixture.Probes = 2 && popup.LastLayout.Dpi = 192
+            && popup.LastLayout.RowHeight > beforeScale, "DPI-only changes on the same monitor remeasure and rescale")
+        EacDpi.OnDisplayMessage(0, 0, 0x001D)
+        popup.Show(items, 2, anchor, 1)
+        Assert(popup.Window.Shows = 8 && DpiFixture.Probes = 2, "font notifications invalidate rendering without a DPI probe")
+
+        DpiFixture.Handle := 2, DpiFixture.Dpi := 96, DpiFixture.DisplayRight := 1400
+        anchor.X := 500
+        popup.Show(items, 2, anchor, 1)
+        Assert(popup.Window.Shows = 9 && DpiFixture.Probes = 3 && popup.LastLayout.Dpi = 96,
+            "moving the anchor to a different monitor probes that monitor")
+        DpiFixture.DisplayRight := 1440
+        EacDpi.OnDisplayMessage(0, 0, 0x007E)
+        popup.Show(items, 2, anchor, 1)
+        Assert(DpiFixture.Probes = 4 && popup.Window.Shows = 9, "resolution changes refresh the monitor without a redundant repaint")
+
+        popup.BoundsValid := false
+        popup.Show(items, 2, anchor, 1)
+        Assert(popup.Window.Shows = 10, "unknown physical window geometry forces a show")
+        popup.Dispose()
+        popup.Show(items, 2, anchor, 1)
+        Assert(!popup.MonitorSurface && popup.Window.Shows = 10, "disposed popup cannot reuse its cache")
+    } finally {
+        EacDpi.DefineProp("MonitorAreaAt", area)
+        EacDpi.DefineProp("ProbeMonitorDpi", probe)
+        popup.Dispose()
+    }
+}
+
+class CountedPopup extends EacSuggestionGui {
+    Measures := 0
+    BoundsValid := true
+    __New(config) {
+        super.__New(config)
+        this.Window := CountedPopupWindow(this.Window)
+    }
+    MeasureRows(texts) {
+        this.Measures += 1
+        return super.MeasureRows(texts)
+    }
+    AtLastLayout() => this.BoundsValid
+}
+
+class CountedPopupWindow {
+    Shows := 0
+    __New(window) => this.Inner := window
+    Hwnd => this.Inner.Hwnd
+    Show(*) => this.Shows += 1
+    Hide() => this.Inner.Hide()
+    Destroy() => this.Inner.Destroy()
+}
+
+class DpiFixture {
+    static Dpi := 144
+    static Handle := 1
+    static DisplayRight := 1500
+    static WorkBottom := 900
+    static Probes := 0
+    static Area() => {Handle: this.Handle, Left: 0, Top: 0, Right: 1200, Bottom: this.WorkBottom,
+        MonitorBounds: {Left: 0, Top: 0, Right: this.DisplayRight, Bottom: 1000}}
+    static Probe() {
+        this.Probes += 1
+        return this.Dpi
+    }
 }
 
 Assert(condition, description) {

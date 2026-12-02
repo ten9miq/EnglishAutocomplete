@@ -541,8 +541,9 @@ class EacApplication {
             ; A stable preview/selection needs only a lightweight focus/IME
             ; keepalive. Re-reading rich text every 400ms can race AX updates and
             ; erase the conversion state even though the user changed no text.
+            target := this.Target
             context := this.CurrentContext()
-            if !context || context.Key != this.Target.Context.Key {
+            if !context || context.Key != target.Context.Key {
                 this.Reset()
                 return
             }
@@ -552,16 +553,28 @@ class EacApplication {
                     this.Reset()
                 return
             }
-            if ime.Key != this.Target.Ime.Key {
+            if ime.Key != target.Ime.Key {
                 this.Reset()
                 return
             }
-            if !EacFieldGuard.StillFocused(this.Target.Field, context) {
+            if !EacFieldGuard.StillFocused(target.Field, context) {
                 if EacUia.LastHresult != -2146233083
                     this.Reset()
                 return
             }
-            this.Gui.Show(this.Items, this.Selected, this.Target.Field.Anchor, this.CandidateCount())
+            if !this.Visible || target != this.Target || this.ShownGeneration != this.Tracker.Generation
+                return
+            if target.HasOwnProp("AnchorDisplayRevision") {
+                bounds := EacDpi.WindowBounds(context.Hwnd)
+                if target.AnchorDisplayRevision != EacDpi.DisplayRevision
+                    || (bounds && target.AnchorWindowBounds && !EacDpi.SameBounds(bounds, target.AnchorWindowBounds)) {
+                    this.Refresh()
+                    return
+                }
+                if bounds && !target.AnchorWindowBounds
+                    target.AnchorWindowBounds := bounds
+            }
+            this.Gui.Show(this.Items, this.Selected, target.Field.Anchor, this.CandidateCount())
             return
         }
         this.Refresh()
@@ -705,6 +718,10 @@ class EacApplication {
             if !anchor.Found {
                 this.Hide()
                 return
+            }
+            if snapshot.Field.HasOwnProp("Identity") && snapshot.Context.HasOwnProp("Hwnd") {
+                snapshot.AnchorDisplayRevision := EacDpi.DisplayRevision
+                snapshot.AnchorWindowBounds := EacDpi.WindowBounds(snapshot.Context.Hwnd)
             }
             ; GUI calls can pump input. Publish the freshly validated logical
             ; selection atomically BEFORE rendering, so an Enter arriving in

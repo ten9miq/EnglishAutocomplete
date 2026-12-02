@@ -3,6 +3,7 @@
 class EacSuggestionGui {
     __New(config) {
         this.Config := config
+        EacDpi.WatchChanges()
         previous := EacDpi.Enter()
         try {
             this.Window := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000020 -DPIScale", "EnglishAutocomplete candidates")
@@ -25,6 +26,7 @@ class EacSuggestionGui {
         this.Dpi := 0, this.FontSize := 0
         this.NormalFont := 0, this.BoldFont := 0
         this.Visible := false, this.Rendered := "", this.LastLayout := false
+        this.Presentation := "", this.MonitorSurface := false, this.FontRevision := -1
         this.Disposed := false
         this.DeleteItem := false
     }
@@ -33,42 +35,47 @@ class EacSuggestionGui {
         ; Invalidate the old hit target before moving/redrawing controls. Publish
         ; the new row only after its final physical geometry is on screen.
         this.DeleteItem := false
+        if this.Disposed
+            return
         if !items.Length {
             this.Hide()
             return
         }
         previous := EacDpi.Enter()
         try {
-            surface := EacDpi.MonitorAt(anchor.X, anchor.Y)
-            changed := this.SetFonts(surface.Dpi)
-            texts := [], measuredWidth := 0, textHeight := 0
-            dc := DllCall("GetDC", "Ptr", this.Window.Hwnd, "Ptr")
-            if !dc
-                throw Error("Candidate measurement unavailable")
-            try {
-                loop Min(items.Length, this.Labels.Length, count > 0 ? count : items.Length) {
-                    item := items[A_Index]
-                    word := EacSuggestionGui.SingleLine(item.Word)
-                    translation := this.Config.ShowTranslation ? EacSuggestionGui.SingleLine(SubStr(item.Translation, 1, 512)) : ""
-                    body := word (translation != "" ? "    " translation : "")
-                    texts.Push(body)
-                    extent := EacSuggestionGui.Measure(dc, this.NormalFont, body)
-                    measuredWidth := Max(measuredWidth, extent.Width)
-                    textHeight := Max(textHeight, extent.Height)
-                }
-            } finally {
-                DllCall "ReleaseDC", "Ptr", this.Window.Hwnd, "Ptr", dc
-            }
-            layout := EacSuggestionGui.Layout(surface, anchor, measuredWidth, textHeight, texts.Length, this.Config, selected)
+            surface := this.SurfaceAt(anchor)
+            appearance := EacDpi.AppearanceRevision
             deleteItem := selected >= 1 && selected <= items.Length && items[selected].HasOwnProp("Learned")
                 && items[selected].Learned ? items[selected] : false
+            rows := Min(items.Length, this.Labels.Length, count > 0 ? count : items.Length)
+            style := surface.Dpi ":" appearance ":" this.Config.FontSize ":" rows ":" selected ":" (!!deleteItem)
+            texts := []
+            Loop rows {
+                item := items[A_Index]
+                word := EacSuggestionGui.SingleLine(item.Word)
+                translation := this.Config.ShowTranslation ? EacSuggestionGui.SingleLine(SubStr(item.Translation, 1, 512)) : ""
+                body := word (translation != "" ? "    " translation : "")
+                texts.Push(body)
+                style .= "|" StrLen(body) ":" body
+            }
+            bottom := anchor.HasOwnProp("Bottom") ? anchor.Bottom : anchor.Y
+            top := anchor.HasOwnProp("Top") ? Min(anchor.Top, bottom) : bottom
+            presentation := surface.Handle ":" surface.Left ":" surface.Top ":" surface.Right ":" surface.Bottom
+                . ":" anchor.X ":" top ":" bottom ":" this.Config.OffsetX ":" this.Config.OffsetY ":" style
+            if this.Visible && presentation == this.Presentation && this.AtLastLayout() {
+                this.DeleteItem := deleteItem
+                return
+            }
+
+            this.Presentation := ""
+            changed := this.SetFonts(surface.Dpi, appearance)
+            extent := this.MeasureRows(texts)
+            layout := EacSuggestionGui.Layout(surface, anchor, extent.Width, extent.Height, rows, this.Config, selected)
             if !layout.Rows {
                 this.Hide()
                 return
             }
-            stamp := surface.Dpi ":" layout.Width ":" layout.RowHeight ":" layout.Rows ":" layout.First ":" selected ":" (!!deleteItem)
-            for value in texts
-                stamp .= "|" value
+            stamp := layout.Width ":" layout.RowHeight ":" layout.Rows ":" layout.First ":" style
             if changed || !(stamp == this.Rendered) {
                 this.Panel.Move(1, 1, Max(1, layout.Width - 2), Max(1, layout.Height - 2))
                 for index, label in this.Labels {
@@ -105,6 +112,7 @@ class EacSuggestionGui {
             }
             this.Window.Show("NA x" layout.X " y" layout.Y " w" layout.Width " h" layout.Height)
             this.LastLayout := layout
+            this.Presentation := presentation
             this.Visible := true
             this.DeleteItem := deleteItem
         } finally {
@@ -112,8 +120,44 @@ class EacSuggestionGui {
         }
     }
 
-    SetFonts(dpi) {
-        if dpi = this.Dpi && this.FontSize = this.Config.FontSize
+    SurfaceAt(anchor) {
+        revision := EacDpi.DisplayRevision
+        area := EacDpi.MonitorAreaAt(anchor.X, anchor.Y), previous := this.MonitorSurface
+        area.Dpi := previous && previous.Revision = revision && previous.Handle = area.Handle
+            && EacDpi.SameBounds(previous.MonitorBounds, area.MonitorBounds)
+            ? previous.Dpi : EacDpi.ProbeMonitorDpi(area)
+        area.Revision := revision
+        this.MonitorSurface := area
+        return area
+    }
+
+    AtLastLayout() {
+        hwnd := this.Window.Hwnd, layout := this.LastLayout
+        if !layout || !DllCall("IsWindowVisible", "Ptr", hwnd, "Int")
+            return false
+        bounds := EacDpi.WindowBounds(hwnd)
+        return bounds && bounds.Left = layout.X && bounds.Top = layout.Y
+            && bounds.Right = layout.X + layout.Width && bounds.Bottom = layout.Y + layout.Height
+    }
+
+    MeasureRows(texts) {
+        dc := DllCall("GetDC", "Ptr", this.Window.Hwnd, "Ptr")
+        if !dc
+            throw Error("Candidate measurement unavailable")
+        width := 0, height := 0
+        try {
+            for body in texts {
+                extent := EacSuggestionGui.Measure(dc, this.NormalFont, body)
+                width := Max(width, extent.Width), height := Max(height, extent.Height)
+            }
+        } finally DllCall "ReleaseDC", "Ptr", this.Window.Hwnd, "Ptr", dc
+        return {Width: width, Height: height}
+    }
+
+    SetFonts(dpi, appearance := unset) {
+        if !IsSet(appearance)
+            appearance := EacDpi.AppearanceRevision
+        if dpi = this.Dpi && this.FontSize = this.Config.FontSize && appearance = this.FontRevision
             return false
         normal := EacSuggestionGui.CreateFont(this.Config.FontSize, dpi, 400)
         bold := EacSuggestionGui.CreateFont(this.Config.FontSize, dpi, 400)
@@ -134,6 +178,7 @@ class EacSuggestionGui {
                 DllCall "DeleteObject", "Ptr", handle
         this.NormalFont := normal, this.BoldFont := bold
         this.Dpi := dpi, this.FontSize := this.Config.FontSize
+        this.FontRevision := appearance
         return true
     }
 
@@ -209,6 +254,7 @@ class EacSuggestionGui {
         if this.Visible
             this.Window.Hide()
         this.Visible := false
+        this.Presentation := ""
         this.DeleteItem := false
         this.DeleteControl.Visible := false
     }
@@ -218,6 +264,7 @@ class EacSuggestionGui {
             return
         this.Disposed := true
         this.Hide()
+        this.MonitorSurface := false
         this.Window.Destroy()
         for handle in [this.NormalFont, this.BoldFont]
             if handle
