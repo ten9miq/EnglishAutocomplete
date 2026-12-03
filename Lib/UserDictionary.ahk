@@ -22,6 +22,8 @@ class EacUserDictionary {
                     throw Error("User database migration failed")
                 }
             }
+            ; This independent table can be added to existing version 1 databases.
+            this.Db.Query("CREATE TABLE IF NOT EXISTS date_format_usage(format_id TEXT PRIMARY KEY, uses INTEGER NOT NULL) WITHOUT ROWID")
             this.Db.Query("PRAGMA secure_delete=ON")
             this.Enabled := true
         } catch as err {
@@ -58,6 +60,30 @@ class EacUserDictionary {
         } catch {
             this.Enabled := false
             this.Fault := "User database write failed; learning stopped"
+            return false
+        }
+    }
+
+    DateFormatCounts() {
+        counts := Map()
+        if !this.Enabled
+            return counts
+        try {
+            for row in this.Db.Query("SELECT format_id,uses FROM date_format_usage")
+                counts[row[1]] := Integer(row[2])
+            return counts
+        } catch {
+            return Map()
+        }
+    }
+
+    ObserveDateFormat(formatId) {
+        if !this.Enabled
+            return false
+        try {
+            this.Db.Query("INSERT INTO date_format_usage(format_id,uses) VALUES(?,1) ON CONFLICT(format_id) DO UPDATE SET uses=uses+1", [formatId])
+            return true
+        } catch {
             return false
         }
     }
@@ -121,7 +147,15 @@ class EacUserDictionary {
 
     Clear() {
         if this.Enabled {
-            this.Db.Query("DELETE FROM personal")
+            this.Db.Query("BEGIN IMMEDIATE")
+            try {
+                this.Db.Query("DELETE FROM personal")
+                this.Db.Query("DELETE FROM date_format_usage")
+                this.Db.Query("COMMIT")
+            } catch as err {
+                try this.Db.Query("ROLLBACK")
+                throw err
+            }
             this.Db.Query("VACUUM")
         }
     }

@@ -80,6 +80,8 @@ if CaseOnly {
     ExitApp 0
 }
 if DateTimeOnly {
+    ; These field and keyboard tests use the default date format order.
+    Settings.Policy("AutoHotkey64.exe").Learning := false
     RunDateTimeTests()
     Record("PASS date_time_checks=" Checks " AHK=" A_AhkVersion)
     Cleanup()

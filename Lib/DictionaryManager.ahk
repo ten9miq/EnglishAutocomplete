@@ -212,7 +212,7 @@ class EacDictionaryManager {
                 case "--reset-frequency":
                     prompt := "個人辞書の全単語の使用回数・最終使用日時を初期化しますか？`n手動登録と禁止は保持します。"
                 case "--reset-user":
-                    prompt := "個人辞書の全単語・手動登録・履歴・禁止を全消去しますか？`n取り消せません。配布辞書は変更しません。"
+                    prompt := "個人辞書の全単語・手動登録・履歴・禁止と、日付書式の使用回数を全消去しますか？`n取り消せません。配布辞書は変更しません。"
                 default: prompt := ""
             }
             if prompt != "" && !this.Confirm(prompt)

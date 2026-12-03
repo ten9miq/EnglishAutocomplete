@@ -169,6 +169,7 @@ for pair in [["confi","confi"],["conf","confi"],["confi","conf"],["Compu","icomp
     Assert(EacFieldGuard.ObservedSuffix({Before:pair[1],After:""},pair[2]) == "", "unverified/stale/corrected/unsafe suffix refused " pair[1])
 Assert(EacFieldGuard.ObservedSuffix({Before:"confi",After:"d"},"iconfi") == "", "real text to the right still refuses mid-word completion")
 CheckDateTime()
+CheckDateFormatUsage()
 Assert(Settings.Policy("excel.exe").Enabled && Settings.Policy("excel.exe").Keys, "Excel safe fields can complete without app opt-in")
 Assert(Settings.Policy("code.exe").Enabled && Settings.Policy("code.exe").Keys, "VS Code safe fields can complete without app opt-in")
 Assert(Settings.Policy("unknown.exe").Enabled && Settings.Policy("unknown.exe").Learning, "unknown app can complete and learn in verified safe fields")
@@ -284,6 +285,19 @@ CheckDateTime() {
             Assert(item.Word == shortFormats[index + (index >= 4)], "short date order with limit " limit " " index)
     }
     Assert(DateItems("12", "20261203143508")[2].Word == "12/12(土)", "month and day with weekday ranks second")
+    counts := Map("md-slash", 9, "ymd-compact", 3, "ymd-hyphen", 2, "md-slash-weekday", 2)
+    items := DateItems("11/03", stamp, [], 3, counts)
+    Assert(items.Length = 3 && items[1].Word == "20261103" && items[2].Word == "11/03(火)"
+        && items[3].Word == "2026-11-03", "date counts rank before the limit, skip identical text and keep the default tie order")
+    learned := Map("md-slash-weekday", 1)
+    Assert(DateItems("/12", "20261203143508", [], 1, learned)[1].Word == "12/12(土)"
+        && DateItems("12/13", "20261203143508", [], 1, learned)[1].Word == "12/13(日)",
+        "one format ID ranks different dates from both short input forms")
+    ids := Map()
+    for item in DateItems("3", stamp)
+        ids[item.FormatId] := true
+    Assert(ids.Count = 9 && !DateItems("today", stamp, [], 1, counts)[1].HasOwnProp("FormatId")
+        && !DateItems("2026/11/03", stamp, [], 1, counts)[1].HasOwnProp("FormatId"), "distinct format IDs only for short dates")
     for token in ["0", "32", "31", "/", "/0", "/31", "/32", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
         "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", ";D", ";date"]
         Assert(!DateItems(token, stamp).Length, "invalid or incomplete date " token)
@@ -372,9 +386,49 @@ CheckDateTime() {
     Assert(tracker.DateRun = "", "backspace cannot recover date observations from a different context")
 }
 
-DateItems(token, stamp, words := unset, limit := 9) {
+CheckDateFormatUsage() {
+    path := A_ScriptDir "\results\date-formats-v1.db"
+    if FileExist(path)
+        FileDelete path
+    db := EacSQLite(path), user := false, locker := false
+    try {
+        db.Query("CREATE TABLE personal(norm TEXT PRIMARY KEY, word TEXT NOT NULL, uses INTEGER NOT NULL DEFAULT 0, last_used INTEGER NOT NULL DEFAULT 0, manual INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID")
+        db.Query("INSERT INTO personal(norm,word,uses,manual) VALUES('legacyword','LegacyWord',7,1)")
+        db.Query("PRAGMA user_version=1")
+        db.Close()
+        user := EacUserDictionary(path)
+        Assert(user.Enabled && user.Find("legacy")[1][3] == "7" && user.DateFormatCounts().Count = 0,
+            "opening a version 1 database adds date usage and preserves personal words")
+        Assert(user.ObserveDateFormat("md-slash-weekday") && user.ObserveDateFormat("md-slash-weekday")
+            && user.ObserveDateFormat("ymd-compact"), "format counts are stored independently")
+        user.Db.Close()
+        user := EacUserDictionary(path)
+        counts := user.DateFormatCounts()
+        Assert(counts.Count = 2 && counts["md-slash-weekday"] = 2 && counts["ymd-compact"] = 1,
+            "format counts survive reopening the database")
+        locker := EacSQLite(path)
+        locker.Query("BEGIN EXCLUSIVE")
+        Assert(user.DateFormatCounts().Count = 0 && !user.ObserveDateFormat("md-slash-weekday"),
+            "a locked database falls back and does not report recording usage")
+        locker.Query("ROLLBACK")
+        Assert(user.DateFormatCounts()["md-slash-weekday"] = 2, "failed recording leaves the stored count unchanged")
+        user.ResetFrequency()
+        Assert(user.DateFormatCounts().Count = 2, "word frequency reset retains date format counts")
+        user.Clear()
+        Assert(user.DateFormatCounts().Count = 0 && !user.Find("legacy").Length, "full reset removes words and date format counts")
+    } finally {
+        if locker
+            locker.Close()
+        if user
+            user.Db.Close()
+        db.Close()
+        FileDelete path
+    }
+}
+
+DateItems(token, stamp, words := unset, limit := 9, counts := false) {
     date := EacDateTimeSuggestions.Describe(token)
-    return date ? EacDateTimeSuggestions.Candidates(date, token, stamp, words ?? [], limit) : []
+    return date ? EacDateTimeSuggestions.Candidates(date, token, stamp, words ?? [], limit, counts) : []
 }
 
 Assert(condition, description) {

@@ -247,9 +247,82 @@ for changed in ["window", "editor", "different failed editor", "unsafe", "timeou
     Assert(App.SnapshotCalls = reads, "periodic reads do not increase after retry stops")
 }
 
+CheckDateRanking(App, Personal, bindings)
 FileAppend "PASS continuation_checks=" Checks " AHK=" A_AhkVersion "`n", "*"
 Cleanup()
 ExitApp 0
+
+CheckDateRanking(app, user, bindings) {
+    global DateFixtureKeys, DateFixtureSendFault
+    contextMethod := EacFieldGuard.GetOwnPropDesc("Context")
+    EacFieldGuard.DefineProp("Context", {Call: (*) => app.CurrentContext()})
+    app.DefineProp("Commit", EacApplication.Prototype.GetOwnPropDesc("Commit"))
+    app.NativeField := true, app.User := user
+    DateFixtureKeys := "", DateFixtureSendFault := false
+    preferred := "md-slash-weekday"
+    try {
+        PreviewRankedDate(app, "12")
+        Assert(app.Items[2].FormatId == preferred && !user.DateFormatCounts().Count, "preview shows the default order without learning")
+        expected := "{Backspace 2}{Text}" app.Items[2].Word
+        app.Action(bindings["tab"])
+        app.Action(bindings["tab"])
+        Assert(app.CanIntercept(bindings["enter"]), "selected date owns Enter")
+        app.Action(bindings["enter"])
+        Assert(DateFixtureKeys == expected && user.DateFormatCounts().Get(preferred, 0) = 1, "committing a date counts once after sending it")
+
+        PreviewRankedDate(app, "/13")
+        Assert(app.Items[1].FormatId == preferred, "another date and trigger use the learned order")
+        app.Action(bindings["tab"])
+        selected := app.Items[1]
+        Assert(user.ObserveDateFormat("ymd-hyphen") && user.ObserveDateFormat("ymd-hyphen"), "fixture changes the stored order")
+        app.Refresh()
+        Assert(app.Selected = 1 && app.Items[1] == selected, "saved counts do not reorder an active selection")
+        app.Action(bindings["esc"])
+        Assert(!app.Visible && user.DateFormatCounts().Get(preferred, 0) = 1, "cancelling does not learn")
+
+        PreviewRankedDate(app, "11/14")
+        Assert(app.Items[1].FormatId == "ymd-hyphen", "the next popup reads the new ranking")
+        app.Action(bindings["tab"])
+        app.Before := "11/15", DateFixtureKeys := ""
+        Assert(!app.Commit() && DateFixtureKeys == "" && user.DateFormatCounts().Get("ymd-hyphen", 0) = 2,
+            "a rejected date confirmation neither sends keys nor learns")
+
+        PreviewRankedDate(app, "11/16")
+        app.Action(bindings["tab"])
+        DateFixtureSendFault := true
+        caught := false
+        try app.Commit()
+        catch as err
+            caught := err.Message == "fixture send failed"
+        DateFixtureSendFault := false
+        Assert(caught && !app.Sending && user.DateFormatCounts().Get("ymd-hyphen", 0) = 2, "a failed send does not learn")
+
+        PreviewRankedDate(app, "11/17", false)
+        expected := "{Backspace 5}{Text}" app.Items[1].Word
+        app.Action(bindings["tab"])
+        Assert(app.Commit() && DateFixtureKeys == expected && user.DateFormatCounts().Get("ymd-hyphen", 0) = 2,
+            "learning opt-out uses the saved ranking and does not update it")
+    } finally {
+        EacFieldGuard.DefineProp("Context", contextMethod)
+        app.DeleteProp("Commit")
+        app.NativeField := false
+    }
+}
+
+PreviewRankedDate(app, token, learning := true) {
+    app.Begin(), app.Reset()
+    app.Policy.Learning := learning
+    app.OnChar(0, token), app.Before := token
+    app.Refresh()
+}
+
+; Intercept the real commit path's send without generating any OS input.
+SendInput(keys) {
+    global DateFixtureKeys, DateFixtureSendFault
+    if DateFixtureSendFault
+        throw Error("fixture send failed")
+    DateFixtureKeys := keys
+}
 
 Assert(condition, description) {
     global Checks
@@ -283,10 +356,12 @@ Cleanup(*) {
 }
 class ContinuationApp extends EacApplication {
     SnapshotCalls := 0
+    NativeField := false
     __New() {
         this.Config := {Enabled: true, InitialCandidates: 5, MaxCandidates: 9, MinLength: 2, DebounceMs: 30,
             AcceptKey: "^!Space", NextKey: "Tab", PreviousKey: "^!Up", CancelKey: "Esc", DirectModifier: "^!"}
         this.Tracker := EacInputTracker(), this.Gui := ContinuationGui(), this.Engine := ContinuationEngine()
+        this.User := {DateFormatCounts: (*) => Map()}
         this.Ime := ContinuationIme()
         this.RefreshCallback := (*) => 0
         this.KeyBindings := this.BuildBindings()
@@ -316,8 +391,12 @@ class ContinuationApp extends EacApplication {
             return false
         }
         context := this.CurrentContext()
-        return {Context: context, Policy: this.Policy, Ime: this.Ime.GetState(context),
-            Field: {Before: this.Before, After: "", Identity: this.FieldIdentity, Provider: "UIA", Anchor: {Found: true}}}
+        field := {Before: this.Before, After: "", Anchor: {Found: true}}
+        if this.NativeField
+            field.Position := StrLen(this.Before)
+        else
+            field.Identity := this.FieldIdentity, field.Provider := "UIA"
+        return {Context: context, Policy: this.Policy, Ime: this.Ime.GetState(context), Field: field}
     }
     FocusedTarget(field, context) {
         if this.ChangeDuringFocus

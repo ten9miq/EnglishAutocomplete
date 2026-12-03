@@ -142,6 +142,7 @@ class ImeRecoveryApp extends EacApplication {
         this.Tracker := EacInputTracker()
         this.Gui := {Hide: (*) => 0, Show: (*) => 0}
         this.Ime := RecoveryIme()
+        this.User := {DateFormatCounts: (*) => Map()}
         this.Engine := {Search: (engine, prefix) => [{Word: prefix (SubStr(prefix, -1) = "d" ? "ent" : "dent")}]}
         this.ImeRecoveryCallback := (*) => 0
         this.RefreshCallback := (*) => 0

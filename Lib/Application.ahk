@@ -718,7 +718,8 @@ class EacApplication {
                 items := wordPrefix ? this.Engine.Search(prefix) : []
                 if date {
                     now := A_Now
-                    items := EacDateTimeSuggestions.Candidates(date, dateToken, now, items, this.Config.MaxCandidates)
+                    counts := date.HasOwnProp("Short") ? this.User.DateFormatCounts() : false
+                    items := EacDateTimeSuggestions.Candidates(date, dateToken, now, items, this.Config.MaxCandidates, counts)
                 }
                 if generation != this.Tracker.Generation
                     return
@@ -1304,6 +1305,8 @@ class EacApplication {
                 this.Hide()
                 this.Tracker.Reset()
                 this.ResetLearning()
+                if snapshot.Policy.Learning && item.HasOwnProp("FormatId")
+                    this.User.ObserveDateFormat(item.FormatId)
             } else {
                 this.Tracker.Word := prefix suffix
                 this.Tracker.Learned := true

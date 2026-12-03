@@ -97,19 +97,28 @@ class EacDateTimeSuggestions {
             && this.MatchesTyped({Before: earlier[1] earlier[2], After: ""}, earlier[2])
     }
 
-    static Candidates(date, token, now, words, limit) {
-        values := this.Values(date, token, now)
+    static Candidates(date, token, now, words, limit, formatCounts := false) {
+        typed := date.Kind = "Typed"
+        replace := !typed || date.HasOwnProp("Short")
+        if typed && replace {
+            stamp := this.TypedStamp(date, now)
+            formats := stamp = "" ? [] : this.ShortFormats(stamp, formatCounts)
+        } else {
+            formats := []
+            for value in this.FixedValues(date, token, now)
+                formats.Push({Word: value})
+        }
         reserveWord := words.Length && limit > 1
         items := []
-        for value in values {
-            if value == token
+        for item in formats {
+            if item.Word == token
                 continue
             if items.Length >= limit - (reserveWord ? 1 : 0)
                 break
-            typed := date.Kind = "Typed"
-            replace := !typed || date.HasOwnProp("Short")
-            items.Push({Word: value, Translation: typed ? (replace ? "日付" : "曜日") : "日時", Learned: false,
-                DateToken: token, TypedDate: typed, ReplaceToken: replace})
+            item.Translation := typed ? (replace ? "日付" : "曜日") : "日時"
+            item.Learned := false
+            item.DateToken := token, item.TypedDate := typed, item.ReplaceToken := replace
+            items.Push(item)
         }
         for word in words {
             if items.Length >= limit
@@ -119,19 +128,10 @@ class EacDateTimeSuggestions {
         return items
     }
 
-    static Values(date, token, now) {
+    static FixedValues(date, token, now) {
         if date.Kind = "Typed" {
             stamp := this.TypedStamp(date, now)
-            if stamp = ""
-                return []
-            weekday := this.WeekdaySuffix(stamp)
-            if !date.HasOwnProp("Short")
-                return [token weekday]
-            slash := this.SlashDate(stamp)
-            monthDay := SubStr(slash, 6)
-            compact := SubStr(stamp, 1, 8)
-            return [slash weekday, monthDay weekday, slash, monthDay, StrReplace(slash, "/", "_"),
-                compact, StrReplace(monthDay, "/", "_"), SubStr(compact, 5), StrReplace(slash, "/", "-")]
+            return stamp = "" ? [] : [token this.WeekdaySuffix(stamp)]
         }
         if date.Kind = "Day" {
             stamp := DateAdd(now, date.Offset, "Days")
@@ -149,6 +149,35 @@ class EacDateTimeSuggestions {
         if date.Kind = "Now"
             return [time, iso " " time, slash " " time, compact]
         return [iso " " time, slash " " time, compact, iso "_" hour "-" minute]
+    }
+
+    static ShortFormats(stamp, counts) {
+        slash := this.SlashDate(stamp)
+        monthDay := SubStr(slash, 6)
+        compact := SubStr(stamp, 1, 8)
+        weekday := this.WeekdaySuffix(stamp)
+        formats := [
+            {FormatId: "ymd-slash-weekday", Word: slash weekday},
+            {FormatId: "md-slash-weekday", Word: monthDay weekday},
+            {FormatId: "ymd-slash", Word: slash},
+            {FormatId: "md-slash", Word: monthDay},
+            {FormatId: "ymd-underscore", Word: StrReplace(slash, "/", "_")},
+            {FormatId: "ymd-compact", Word: compact},
+            {FormatId: "md-underscore", Word: StrReplace(monthDay, "/", "_")},
+            {FormatId: "md-compact", Word: SubStr(compact, 5)},
+            {FormatId: "ymd-hyphen", Word: StrReplace(slash, "/", "-")}]
+        if !counts || !counts.Count
+            return formats
+        sorted := []
+        for item in formats {
+            uses := counts.Get(item.FormatId, 0)
+            index := sorted.Length + 1
+            ; Keep the default order when the usage counts are equal.
+            while index > 1 && uses > counts.Get(sorted[index - 1].FormatId, 0)
+                index -= 1
+            sorted.InsertAt(index, item)
+        }
+        return sorted
     }
 
     static TypedStamp(date, now) {
