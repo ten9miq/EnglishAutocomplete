@@ -189,6 +189,15 @@ class DictionaryTests(unittest.TestCase):
             self.assertLessEqual(len(ids.split(",")), builder.TOP)
             self.assertTrue(all(x.isdecimal() for x in ids.split(",")))
 
+    def test_one_letter_shortlists(self):
+        self.assertEqual(len(search(self.db, "C")), builder.TOP)
+        for prefix, ids in self.db.execute("SELECT prefix,ids FROM prefix_top WHERE length(prefix)=1"):
+            self.assertIn(prefix, "abcdefghijklmnopqrstuvwxyz")
+            for word_id in ids.split(","):
+                norm, = self.db.execute("SELECT norm FROM words WHERE id=?", (word_id,)).fetchone()
+                self.assertTrue(norm.startswith(prefix))
+                self.assertGreater(len(norm), 1)
+
     def test_build_reproducible(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "dictionary.db"
@@ -196,6 +205,8 @@ class DictionaryTests(unittest.TestCase):
             expected = json.loads((ROOT / "data/dictionary.manifest.json").read_text("utf-8"))
             self.assertEqual(manifest["sha256"], expected["sha256"])
             self.assertEqual(output.read_bytes(), (ROOT / "data/dictionary.db").read_bytes())
+            self.assertEqual(output.with_suffix(".manifest.json").read_bytes(),
+                             (ROOT / "data/dictionary.manifest.json").read_bytes())
 
     def test_real_dictionary_performance(self):
         prefixes = [r[0] for r in self.db.execute(

@@ -300,7 +300,7 @@ def compile_dictionary(paths, output, size=60):
             eligible = [(ident, norm, source, it_entries[norm, kind][1] if kind >= 4 else score)
                         for ident, norm, source, score in ranked if source & kind]
             for ident, norm, source, score in sorted(eligible, key=lambda r: (-r[3], r[1])):
-                for length in range(2, len(norm)):
+                for length in range(1, len(norm)):
                     # Preserve explicit apostrophe completion without shortlist noise.
                     if redundant_possessive(norm, entries) and length <= len(norm) - 2:
                         continue
@@ -335,8 +335,8 @@ def compile_dictionary(paths, output, size=60):
     temporary.replace(output)
     manifest = dict(metadata, bytes=output.stat().st_size,
                     sha256=hashlib.sha256(output.read_bytes()).hexdigest())
-    output.with_suffix(".manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    with output.with_suffix(".manifest.json").open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     return manifest
 
 

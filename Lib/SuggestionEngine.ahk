@@ -132,13 +132,13 @@ class EacSuggestionEngine {
     }
 
     static ApplyCase(word, prefix) {
+        if RegExMatch(prefix, "^[A-Z][a-z]*\z")
+            return word == StrLower(word) ? StrUpper(SubStr(word, 1, 1)) SubStr(word, 2) : word
         if prefix == StrUpper(prefix)
             return StrUpper(word)
-        if RegExMatch(prefix, "^[A-Z][a-z]+$") && word == StrLower(word)
-            return StrUpper(SubStr(word, 1, 1)) SubStr(word, 2)
         return word
     }
 
-    static ValidPrefix(prefix) => EacUserDictionary.Valid(prefix, true)
+    static ValidPrefix(prefix) => RegExMatch(prefix, "^[A-Za-z]\z") || EacUserDictionary.Valid(prefix, true)
         || (StrLen(prefix) <= 64 && SubStr(prefix, -1) = "'" && EacUserDictionary.Valid(SubStr(prefix, 1, -1), true))
 }

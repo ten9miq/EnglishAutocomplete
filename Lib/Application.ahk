@@ -701,7 +701,19 @@ class EacApplication {
                     generation := this.Tracker.Generation
                 }
             }
-            wordPrefix := StrLen(prefix) >= this.Config.MinLength && EacSuggestionEngine.ValidPrefix(prefix)
+            appended := !recoveredSnapshot && prefix = "" && !this.Tracker.Blocked
+                && StrLen(this.Tracker.Word) >= this.Config.MinLength
+                && EacFieldGuard.MatchesAppended(snapshot.Field, this.Tracker.Word)
+            shownAppended := this.Target && this.Target.HasOwnProp("AppendedWord")
+            if this.ShownGeneration = generation && shownAppended
+                && (!appended || !this.WordInputMatches(snapshot.Field, this.Target)) {
+                this.Reset()
+                return
+            }
+            if appended
+                snapshot.AppendedWord := true
+            word := appended ? this.Tracker.Word : prefix
+            wordPrefix := StrLen(word) >= this.Config.MinLength && EacSuggestionEngine.ValidPrefix(word)
             numericDate := this.Tracker.DateRun != ""
             dateToken := numericDate ? EacDateTimeSuggestions.ObservedTypedToken(snapshot.Field, this.Tracker.DateRun) : prefix
             date := EacDateTimeSuggestions.Describe(dateToken)
@@ -710,7 +722,7 @@ class EacApplication {
             fullyObservedDate := numericDate && dateToken == this.Tracker.DateRun
             invalidDateToken := fullyObservedDate && !date
             if date && ((date.Kind = "Typed") != numericDate
-                || !EacDateTimeSuggestions.Matches(snapshot.Field, dateToken, numericDate))
+                || !EacDateTimeSuggestions.Matches(snapshot.Field, dateToken, numericDate, prefix))
                 date := false
             if !wordPrefix && !date {
                 if invalidDateToken && generation = this.Tracker.Generation
@@ -720,8 +732,9 @@ class EacApplication {
             }
             shownDate := this.DateCandidate()
             if this.ShownGeneration != this.Tracker.Generation
+                || appended != shownAppended
                 || !((date ? dateToken : "") == (shownDate ? shownDate.DateToken : "")) {
-                items := wordPrefix ? this.Engine.Search(prefix) : []
+                items := wordPrefix ? this.Engine.Search(word) : []
                 if date {
                     now := A_Now
                     counts := date.HasOwnProp("Short") ? this.User.DateFormatCounts() : false
@@ -900,6 +913,7 @@ class EacApplication {
         if hotkeyName != "" && this.TabSelected && this.Visible && this.Navigating
             && !this.NavigationPending && !this.Sending && !this.Accepting
             && this.ShownGeneration = this.Tracker.Generation && target
+            && !target.HasOwnProp("AppendedWord")
             && target.Field.HasOwnProp("FocusVerifiedAt") && !target.Field.VirtualFocusCandidate
             && !(date && date.TypedDate) && this.IsTabNavigation(binding) && this.BindingPermitted(binding) {
             proof := {Binding: binding, HotkeyName: hotkeyName, Generation: this.Tracker.Generation,
@@ -1017,20 +1031,22 @@ class EacApplication {
         }
         dateCandidate := this.DateCandidate()
         if this.Target.Field.HasOwnProp("Identity") && !(dateCandidate && dateCandidate.TypedDate)
+            && !this.Target.HasOwnProp("AppendedWord")
             && (binding.Action = "next" || binding.Action = "previous") {
             ; Navigation changes only our popup. Fresh focus/safety metadata is
             ; sufficient; defer expensive text/endpoint checks to Commit.
             return this.NavigationTargetValid(binding)
         }
+        target := this.Target
         snapshot := this.Snapshot()
-        allowed := snapshot && snapshot.Context.Key = this.Target.Context.Key
-            && snapshot.Ime.Key = this.Target.Ime.Key
-            && EacFieldGuard.SameTarget(snapshot.Field, this.Target.Field)
+        allowed := snapshot && target = this.Target && snapshot.Context.Key = target.Context.Key
+            && snapshot.Ime.Key = target.Ime.Key
+            && EacFieldGuard.SameTarget(snapshot.Field, target.Field)
             && ((binding.Action != "forget" && !(binding.Action = "number" && dateCandidate)
                 && !snapshot.Field.HasOwnProp("Identity"))
-                || EacFieldGuard.SamePosition(snapshot.Field, this.Target.Field))
+                || EacFieldGuard.SamePosition(snapshot.Field, target.Field))
             && (dateCandidate && binding.Action != "forget" ? this.DateInputMatches(snapshot.Field, dateCandidate)
-                : EacFieldGuard.Matches(snapshot.Field, this.Tracker.Word))
+                : this.WordInputMatches(snapshot.Field, target))
             && EacFieldGuard.StillFocused(snapshot.Field, snapshot.Context)
         return allowed && (binding.Action != "forget" || this.ArmDelete())
     }
@@ -1217,8 +1233,16 @@ class EacApplication {
 
     DateInputMatches(field, item) {
         observed := item.TypedDate ? EacDateTimeSuggestions.ObservedTypedToken(field, this.Tracker.DateRun) : this.Tracker.Word
-        return item.DateToken == observed && EacDateTimeSuggestions.Matches(field, observed, item.TypedDate)
+        return item.DateToken == observed && EacDateTimeSuggestions.Matches(field, observed, item.TypedDate, this.Tracker.Word)
     }
+    WordInputMatches(field, target) {
+        if !target.HasOwnProp("AppendedWord")
+            return EacFieldGuard.Matches(field, this.Tracker.Word)
+        return EacFieldGuard.MatchesAppended(field, this.Tracker.Word)
+            && EacFieldGuard.SamePosition(field, target.Field)
+            && field.Before == target.Field.Before && field.After == target.Field.After
+    }
+
     SelectedLearned() => this.Navigating && this.Selected >= 1 && this.Selected <= this.Items.Length
         && IsObject(this.Items[this.Selected]) && this.Items[this.Selected].HasOwnProp("Learned") && this.Items[this.Selected].Learned
 
@@ -1233,7 +1257,7 @@ class EacApplication {
             || snapshot.Context.Key != this.Target.Context.Key || snapshot.Ime.Key != this.Target.Ime.Key
             || !EacFieldGuard.SameTarget(snapshot.Field, this.Target.Field)
             || !EacFieldGuard.SamePosition(snapshot.Field, this.Target.Field)
-            || !EacFieldGuard.Matches(snapshot.Field, this.Tracker.Word)
+            || !this.WordInputMatches(snapshot.Field, this.Target)
             || !EacFieldGuard.StillFocused(snapshot.Field, snapshot.Context)
             return false
         current := this.CurrentContext()
@@ -1295,16 +1319,17 @@ class EacApplication {
         generation := this.Tracker.Generation
         target := this.Target
         snapshot := this.Snapshot()
-        if !snapshot || !snapshot.Policy.Enabled || !this.Target || snapshot.Context.Key != this.Target.Context.Key
-            || snapshot.Ime.Key != this.Target.Ime.Key
-            || !EacFieldGuard.SameTarget(snapshot.Field, this.Target.Field)
-            || (snapshot.Field.HasOwnProp("Identity") && !EacFieldGuard.SamePosition(snapshot.Field, this.Target.Field))
+        if !snapshot || !snapshot.Policy.Enabled || !target || target != this.Target || snapshot.Context.Key != target.Context.Key
+            || snapshot.Ime.Key != target.Ime.Key
+            || !EacFieldGuard.SameTarget(snapshot.Field, target.Field)
+            || (snapshot.Field.HasOwnProp("Identity") && !EacFieldGuard.SamePosition(snapshot.Field, target.Field))
             || !this.Visible || this.Selected < 1 || this.Selected > this.Items.Length {
             this.Reset()
             return false
         }
         item := this.Items[this.Selected]
         dateEdit := item.HasOwnProp("DateToken")
+        appended := target.HasOwnProp("AppendedWord")
         prefix := dateEdit ? item.DateToken : this.Tracker.Word
         replace := false
         if dateEdit {
@@ -1317,7 +1342,7 @@ class EacApplication {
             replace := item.ReplaceToken
             suffix := replace ? item.Word : SubStr(item.Word, StrLen(prefix) + 1)
         } else {
-            if !EacFieldGuard.Matches(snapshot.Field, prefix) {
+            if !this.WordInputMatches(snapshot.Field, target) {
                 this.Reset()
                 return false
             }
@@ -1340,8 +1365,8 @@ class EacApplication {
         finalIme := this.Ime.GetState(snapshot.Context)
         if !current || current.Key != snapshot.Context.Key || !finalIme.Allowed
             || finalIme.Key != snapshot.Ime.Key || generation != this.Tracker.Generation || !this.Visible
-            || (dateEdit && (this.Target != target || this.Selected < 1 || this.Selected > this.Items.Length
-                || this.Items[this.Selected] != item)) {
+            || ((dateEdit || appended) && (this.Target != target || this.ShownGeneration != generation
+                || this.Selected < 1 || this.Selected > this.Items.Length || this.Items[this.Selected] != item)) {
             this.Reset()
             return false
         }
@@ -1364,7 +1389,9 @@ class EacApplication {
                 this.Tracker.Word := prefix suffix
                 this.Tracker.Learned := true
                 this.Tracker.Generation += 1
-                this.Pending.Push(this.LearningTracker.Complete(suffix, prefix suffix, snapshot.Context.Key))
+                observation := this.LearningTracker.Complete(suffix, prefix suffix, snapshot.Context.Key)
+                if !appended
+                    this.Pending.Push(observation)
             }
             this.CommitCount += 1
         } finally {

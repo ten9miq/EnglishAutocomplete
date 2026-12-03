@@ -324,10 +324,79 @@ CheckDateRanking(app, user, bindings) {
             PreviewRankedDate(app, text)
             Assert(!app.Visible || !app.DateCandidate(), "unsafe or invalid labeled date does not show a date " text)
         }
+        CheckAppendedWord(app, bindings)
+        CheckAppendedUia(app, bindings)
     } finally {
         EacFieldGuard.DefineProp("Context", contextMethod)
         app.DeleteProp("Commit")
         app.NativeField := false
+    }
+}
+
+CheckAppendedWord(app, bindings) {
+    global AppendedFixtureText
+    app.Begin(), app.Reset()
+    app.OnChar(0, "confi"), app.Before := "testconfi", app.After := "確", app.Refresh()
+    Assert(app.Visible && app.Target.AppendedWord && app.Items[1].Norm == "confi1", "fresh letters after an existing label are searched")
+    app.OnChar(0, "d"), app.Before .= "d"
+    app.Action(bindings["tab"])
+    Assert(app.CanIntercept(bindings["enter"]), "Enter is armed for the pending appended candidate")
+    app.Action(bindings["enter"])
+    Assert(app.QueuedAccept, "typing then Tab and Enter can wait for an appended candidate")
+    AppendedFixtureText := ""
+    app.Refresh()
+    Assert(AppendedFixtureText == "1" && app.Tracker.Word == "confid1" && !app.Pending.Length,
+        "appended completion sends only the extra text and does not create a learning record")
+    app.ReleaseEnter()
+
+    for pair in [["kindconfi", "確"], ["testconfi", "別"], ["testconfi", "x"]] {
+        app.Begin(), app.Reset()
+        app.OnChar(0, "confi"), app.Before := "testconfi", app.After := "確", app.Refresh()
+        app.Action(bindings["tab"])
+        app.Before := pair[1], app.After := pair[2], AppendedFixtureText := ""
+        Assert(!app.CanIntercept(bindings["tab"]), "changed text cancels appended navigation")
+        Assert(!app.Commit() && AppendedFixtureText == "", "changed text cancels appended confirmation")
+    }
+
+    app.Begin(), app.Reset()
+    app.OnChar(0, "confi"), app.Before := "testconfi", app.Refresh()
+    app.OnKeyDown(0, 8, 0), app.Before := "testconf", app.Refresh()
+    Assert(app.Visible && app.Target.AppendedWord && app.Items[1].Norm == "conf1", "Backspace refreshes the observed appended word")
+
+    app.Begin(), app.Reset()
+    app.OnChar(0, "testconfi"), app.Before := "testconfi", app.Refresh()
+    Assert(app.Visible && !app.Target.HasOwnProp("AppendedWord") && app.Items[1].Norm == "testconfi1",
+        "a fully observed token uses only the whole prefix")
+}
+
+CheckAppendedUia(app, bindings) {
+    global AppendedFixtureText
+    samePosition := EacUiaFieldProvider.GetOwnPropDesc("SamePosition")
+    isFocused := EacUiaFieldProvider.GetOwnPropDesc("IsFocused")
+    EacUiaFieldProvider.DefineProp("SamePosition", {Call: (_, a, b) => a.Position = b.Position})
+    EacUiaFieldProvider.DefineProp("IsFocused", {Call: (*) => app.Focused})
+    app.NativeField := false
+    try {
+        for changed in ["", "position", "identity"] {
+            app.Begin(), app.Reset()
+            app.OnChar(0, "confi"), app.Before := "testconfi", app.After := "確", app.Refresh()
+            Assert(app.Visible && app.Target.AppendedWord && app.CanIntercept(bindings["tab"]),
+                "modeled UIA editor can select an appended candidate")
+            app.Action(bindings["tab"])
+            if changed = "position"
+                app.PositionOffset += 1
+            if changed = "identity"
+                app.FieldIdentity := "other"
+            AppendedFixtureText := ""
+            if changed
+                Assert(!app.CanIntercept(bindings["tab"]) && !app.Commit() && AppendedFixtureText == "",
+                    "modeled UIA " changed " change invalidates the appended candidate")
+            else
+                Assert(app.Commit() && AppendedFixtureText == "1", "modeled UIA appended commit sends only the suffix")
+        }
+    } finally {
+        EacUiaFieldProvider.DefineProp("SamePosition", samePosition)
+        EacUiaFieldProvider.DefineProp("IsFocused", isFocused)
     }
 }
 
@@ -344,6 +413,11 @@ SendInput(keys) {
     if DateFixtureSendFault
         throw Error("fixture send failed")
     DateFixtureKeys := keys
+}
+
+SendText(value) {
+    global AppendedFixtureText
+    AppendedFixtureText := value
 }
 
 Assert(condition, description) {
@@ -393,12 +467,12 @@ class ContinuationApp extends EacApplication {
         this.ChangeDuringFocus := false
         this.ContextKey := "fixture", this.Focused := true, this.Readable := true
         this.ReadFailure := "Field"
-        this.FieldIdentity := "editor", this.RetryIdentity := ""
+        this.FieldIdentity := "editor", this.RetryIdentity := "", this.PositionOffset := 0
         this.Ime.Allowed := true
         this.Policy := {Enabled: true, Keys: true, ImeStyleKeys: true, Tab: false, Enter: false, Learning: false}
         this.Reset(), this.ReleaseEnter()
         this.EnterActionArmed := false, this.Commits := 0, this.LastCommit := ""
-        this.Tracker.Feed("confi", this.ContextKey), this.Before := "confi"
+        this.Tracker.Feed("confi", this.ContextKey), this.Before := "confi", this.After := ""
         this.LearningTracker.Reset(), this.LearningTracker.Feed("confi", this.ContextKey)
         this.Refresh()
     }
@@ -413,10 +487,9 @@ class ContinuationApp extends EacApplication {
             return false
         }
         context := this.CurrentContext()
-        field := {Before: this.Before, After: "", Anchor: {Found: true}}
-        if this.NativeField
-            field.Position := StrLen(this.Before)
-        else
+        field := {Before: this.Before, After: this.After, Anchor: {Found: true},
+            Position: StrLen(this.Before) + this.PositionOffset}
+        if !this.NativeField
             field.Identity := this.FieldIdentity, field.Provider := "UIA"
         return {Context: context, Policy: this.Policy, Ime: this.Ime.GetState(context), Field: field}
     }

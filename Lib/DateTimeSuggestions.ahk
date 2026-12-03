@@ -36,9 +36,9 @@ class EacDateTimeSuggestions {
         return SubStr(token, -StrLen(observed)) == observed ? token : ""
     }
 
-    static Matches(field, token, typed) {
+    static Matches(field, token, typed, observedWord := "") {
         if typed
-            return this.MatchesTyped(field, token)
+            return this.MatchesTyped(field, token, observedWord)
         if !EacFieldGuard.Matches(field, token)
             return false
         offset := StrLen(field.Before) - StrLen(token)
@@ -46,14 +46,16 @@ class EacDateTimeSuggestions {
             && (field.After = "" || RegExMatch(SubStr(field.After, 1, 1), "^\s$"))
     }
 
-    static MatchesTyped(field, token) {
+    static MatchesTyped(field, token, observedWord := "") {
         if !field || token = ""
             return false
         offset := StrLen(field.Before) - StrLen(token)
         if offset < 0 || !(SubStr(field.Before, offset + 1) == token)
             return false
         after := SubStr(field.After, 1, 1)
-        if after != "" && !RegExMatch(after, "^[\s)\]}>!?;、。！？；）］｝〕〉》」』】]$")
+        ; Accept the same text boundary as a word, except for numeric
+        ; expressions, paths, and a possible existing weekday suffix.
+        if !EacFieldGuard.IsTokenBoundary(after) || RegExMatch(after, "[\p{N}(（,，．：\\+＋=＝*＊%％‰−－]")
             return false
 
         left := SubStr(field.Before, 1, offset)
@@ -61,7 +63,7 @@ class EacDateTimeSuggestions {
         nearby := segment[0]
         ; A clipped segment cannot establish whether it began inside a path.
         if (StrLen(field.Before) >= 128 && StrLen(nearby) = offset)
-            || this.HasPathMarker(nearby token)
+            || EacFieldGuard.HasPathMarker(nearby token)
             return false
 
         if offset = 0
@@ -72,19 +74,19 @@ class EacDateTimeSuggestions {
                 && (!InStr(nearby, "/") || this.FollowsParenthesisAfterDate(left, nearby))
         if previous = ":" || previous = "："
             return offset = 1 || !RegExMatch(SubStr(left, -2, 1), "^[\p{N}:：]$")
+        ; A short date can follow an English label entered with it. Inserting
+        ; digits alone inside existing English text uses the word boundary.
         if RegExMatch(left, "(?:=>|->|[→⇒]|(?<!\p{N})[,，])\z")
-            || (RegExMatch(token, "^[0-9]{1,2}\z") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$"))
+            || (!InStr(nearby, "/") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$"))
             || (RegExMatch(token, "^[0-9]{1,2}(?:/[0-9]{1,2})?\z")
-                && RegExMatch(nearby, "^[A-Za-z\p{Han}\p{Hiragana}\p{Katakana}々ー]+\z")) {
+                && RegExMatch(nearby, "^[A-Za-z\p{Han}\p{Hiragana}\p{Katakana}々ー]+\z")
+                && StrLen(observedWord) > StrLen(token) && EacFieldGuard.Matches(field, observedWord)) {
             ; A drive or UNC path can span whitespace before a label or separator.
             RegExMatch(left, "[^\r\n]*\z", &line)
-            return !this.HasPathMarker(line[0])
+            return !EacFieldGuard.HasPathMarker(line[0])
         }
         return !!RegExMatch(previous, "^[\s(\[<{;!?、。！？；（［｛〔〈《「『【]$")
     }
-
-    static HasPathMarker(text) =>
-        RegExMatch(text, "i)(?://|\\|(?<![a-z0-9_.-])(?:[a-z]:[/0-9]|file:/|www\.|\.{1,2}/))")
 
     static FollowsParenthesisAfterDate(left, nearby) {
         ; Only slashes belonging to a valid, separately delimited prior date
@@ -92,11 +94,12 @@ class EacDateTimeSuggestions {
         if !RegExMatch(nearby, "^([^/]*?)([0-9]+/[0-9/]+)[(（]\z", &earlier)
             return false
         RegExMatch(left, "[^\r\n]*\z", &line)
-        if this.HasPathMarker(line[0])
+        if EacFieldGuard.HasPathMarker(line[0])
             return false ; a Windows path can also extend across spaces
         date := this.Describe(earlier[2])
+        text := earlier[1] earlier[2]
         return date && this.TypedStamp(date, A_Now) != ""
-            && this.MatchesTyped({Before: earlier[1] earlier[2], After: ""}, earlier[2])
+            && this.MatchesTyped({Before: text, After: ""}, earlier[2], text)
     }
 
     static Candidates(date, token, now, words, limit, formatCounts := false) {

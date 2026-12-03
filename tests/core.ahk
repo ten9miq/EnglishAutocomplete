@@ -17,7 +17,7 @@ for suffix in ["", "-journal", "-wal", "-shm"]
 settingsPath := A_ScriptDir "\results\settings.ini"
 FileCopy Root "\settings.default.ini", settingsPath, true
 Settings := EacConfig(Root, settingsPath)
-Assert(Settings.MinLength == 2, "default minimum prefix length")
+Assert(Settings.MinLength == 1, "default minimum prefix length")
 Assert(Settings.MaxCandidates == 9, "default candidate count")
 Assert(Settings.InitialCandidates == 5, "initial visible count")
 Assert(Settings.OffsetX = 0 && Settings.OffsetY = 24, "default caret spacing")
@@ -38,7 +38,21 @@ Assert(!EacUserDictionary.Valid("teacher'", true), "partial apostrophe prefix is
 Assert(!EacSuggestionEngine.ValidPrefix("teacher''"), "repeated apostrophe prefix remains invalid")
 Assert(Engine.Search("CONFI")[1].Norm == Engine.Search("confi")[1].Norm, "case insensitive search")
 Assert(Engine.Search("zzzzzzzzzzzz").Length == 0, "unknown prefix")
-Assert(Engine.Search("c").Length == 0, "one character is below minimum length")
+IniWrite 2, settingsPath, "General", "MinLength"
+Engine.Config := EacConfig(Root, settingsPath)
+Assert(Engine.Config.MinLength = 2 && !Engine.Search("c").Length, "explicit two-letter minimum overrides the default")
+Assert(Engine.Search("co").Length = Settings.MaxCandidates, "explicit two-letter minimum permits two-character queries")
+IniWrite 0, settingsPath, "General", "MinLength"
+Assert(EacConfig(Root, settingsPath).MinLength = 1, "minimum length is clamped to one")
+IniDelete settingsPath, "General", "MinLength"
+Assert(EacConfig(Root, settingsPath).MinLength = 1, "an omitted minimum defaults to one letter")
+Engine.Config := Settings
+Assert(Engine.Search("c").Length = Settings.MaxCandidates, "one letter returns a full shortlist by default")
+Assert(Engine.Search("C")[1].Norm == Engine.Search("c")[1].Norm, "one-letter search is case insensitive")
+for item in Engine.Search("c")
+    Assert(SubStr(item.Norm, 1, 1) == "c" && StrLen(item.Norm) > 1, "one-letter prefix boundary")
+Assert(!Engine.Search("1").Length && !Engine.Search("ｃ").Length, "single-character word prefix accepts only ASCII letters")
+Assert(!EacUserDictionary.Valid("c", true), "a one-letter search does not enable one-letter registration")
 Assert(Engine.Search("co").Length == Settings.MaxCandidates, "two characters return configured candidate count")
 for item in Engine.Search("co")
     Assert(SubStr(item.Norm, 1, 2) == "co", "two-character prefix boundary")
@@ -48,6 +62,7 @@ for item in Engine.Search("compu")
 Assert(EacSuggestionEngine.ApplyCase("computer", "COM") == "COMPUTER", "uppercase suffix")
 Assert(EacSuggestionEngine.ApplyCase("computer", "com") == "computer", "lowercase stays lowercase")
 Assert(EacSuggestionEngine.ApplyCase("computer", "Com") == "Computer", "titlecase suffix")
+Assert(EacSuggestionEngine.ApplyCase("confidence", "C") == "Confidence", "a single capital starts a title-case word")
 Assert(EacSuggestionEngine.ApplyCase("OpenAI", "Ope") == "OpenAI", "proper case suffix")
 Personal.Observe("MSAN")
 Assert(!HasWord(Engine.Search("MS"), "msan"), "one-use unknown word receives no short-prefix promotion")
@@ -161,6 +176,19 @@ Assert(!EacFieldGuard.Matches({Before: "other", After: ""}, "compu"), "auto corr
 Assert(!EacFieldGuard.Matches({Before: "Compu", After: ""}, "compu"), "case-only auto correction mismatch refuses")
 Assert(EacFieldGuard.Matches({Before: "computer `r`n", After: ""}, "computer", true), "boundary learning verification")
 Assert(!EacFieldGuard.Matches({Before: "computer", After: ""}, "computer", true), "no boundary no learning")
+for before in ["testconfi", "予定testconfi", "前の文、testconfi", "label testconfi"]
+    Assert(EacFieldGuard.MatchesAppended({Before: before, After: "確"}, "confi"), "verified appended word " before)
+for pair in [["testconfi", "X"], ["testconfi", "_"], ["testconfi", "\"], ["https://server/testconfi", ""],
+    ["dir/testconfi", ""], ["C:\folder name testconfi", ""], ["user@testconfi", ""],
+    ["https://server/x?key=testconfi", ""], ["passwordconfi", ""], ["Authorization: Bearer testconfi", ""],
+    ["testConfi", ""], ["test_confi", ""], ["confi", ""], ["123testconfi", ""]]
+    Assert(!EacFieldGuard.MatchesAppended({Before: pair[1], After: pair[2]}, "confi"), "reject unsafe appended word " pair[1])
+Assert(!EacFieldGuard.MatchesAppended({Before: "testconfi", After: ""}, "testconfi"), "fully observed token is not split")
+Assert(!EacFieldGuard.MatchesAppended({Before: "test11", After: ""}, "11"), "numeric text is not an appended word")
+clippedLabel := ""
+Loop 123
+    clippedLabel .= "x"
+Assert(!EacFieldGuard.MatchesAppended({Before: clippedLabel "confi", After: ""}, "confi"), "clipped English label is refused")
 Assert(EacFieldGuard.ObservedSuffix({Before:"confi",After:""},"iconfi") == "confi", "modal insert command is discarded only against real complete word")
 Assert(EacFieldGuard.ObservedSuffix({Before:"hello confi",After:" "},"ciwconfi") == "confi", "multiple consumed commands can precede verified word")
 Assert(EacFieldGuard.ObservedSuffix({Before:"c",After:""},"ic") == "c", "one verified character restores tracking before minimum length")
@@ -211,23 +239,14 @@ Locker.Close()
 Personal.Db.Close()
 Personal := EacUserDictionary(Fixture, 3)
 Engine.Personal := Personal
-Samples := []
 Prefixes := ["co", "th", "pr", "con", "confi", "compu", "pro", "the", "un", "sta", "ope", "zzz", "config.t", "absolutelylongunknown"]
-Loop 1000 {
-    prefix := Prefixes[Mod(A_Index - 1, Prefixes.Length) + 1]
-    t := NowMs()
-    Engine.Search(prefix)
-    Samples.Push(NowMs() - t)
-}
-Sorted := []
-for sample in Samples {
-    index := 1
-    while index <= Sorted.Length && Sorted[index] < sample
-        index += 1
-    Sorted.InsertAt(index, sample)
-}
-P95 := Sorted[Ceil(Sorted.Length * 0.95)]
+P95 := SearchP95(Engine, Prefixes)
 Assert(P95 < 10, "prefix search P95 under 10ms")
+for pair in [["one_letter", StrSplit("abcdefghijklmnopqrstuvwxyz")], ["two_letter", ["co", "th", "pr", "un", "st", "op"]]] {
+    shortP95 := SearchP95(Engine, pair[2])
+    Assert(shortP95 < 10, pair[1] " prefix search P95 under 10ms")
+    Record("METRIC prefix_" pair[1] "_p95_ms=" Round(shortP95, 3) " n=1000 includes SQLite+personal+ranking")
+}
 memory := Buffer(A_PtrSize == 8 ? 80 : 44, 0)
 NumPut "UInt", memory.Size, memory
 DllCall "psapi\GetProcessMemoryInfo", "Ptr", DllCall("GetCurrentProcess", "Ptr"), "Ptr", memory, "UInt", memory.Size
@@ -236,6 +255,21 @@ Record("METRIC dictionary_open_ms=" Round(LoadMs, 3))
 Record("METRIC prefix_p95_ms=" Round(P95, 3) " n=1000 includes SQLite+personal+ranking")
 Record("METRIC working_set_mb=" Round(WorkingSet, 2) " test_process_after_benchmark")
 Record("PASS checks=" Checks " AHK=" A_AhkVersion " OS=" A_OSVersion " x64=" (A_PtrSize == 8))
+
+SearchP95(engine, prefixes) {
+    sorted := []
+    Loop 1000 {
+        prefix := prefixes[Mod(A_Index - 1, prefixes.Length) + 1]
+        start := NowMs()
+        engine.Search(prefix)
+        sample := NowMs() - start
+        index := 1
+        while index <= sorted.Length && sorted[index] < sample
+            index += 1
+        sorted.InsertAt(index, sample)
+    }
+    return sorted[Ceil(sorted.Length * 0.95)]
+}
 Personal.Db.Close()
 Engine.Db.Close()
 FileDelete Fixture
@@ -322,6 +356,9 @@ CheckDateTime() {
     }
     for entry in [["date 29", " ", "29"], ["予定：3", "、", "3"], ["label:3", "。", "3"],
         ["予定3", "", "3"], ["かな03", "、", "03"], ["スケジュールー29", "）", "29"],
+        ["予定3", "件", "3"], ["予定/03", "か", "/03"], ["対応11/20", "ま", "11/20"],
+        ["予定20261129", "確", "20261129"], ["予定2026-11-29", "カ", "2026-11-29"],
+        ["予定2026/11/29", "確", "2026/11/29"], ["予定3", "「", "3"], ["予定3", "・", "3"],
         ["test3", "", "3"], ["test11", "。", "11"], ["v2", "", "2"],
         ["test11/20", "", "11/20"], ["対応11/20", "】", "11/20"],
         ["（11/3", "）", "11/3"], ["prefix;29", "", "29"], ["abc/3", "", "/3"], ["予定/3", "】", "/3"],
@@ -329,7 +366,7 @@ CheckDateTime() {
         ["予定：2026/12/03(/3", "", "/3"], ["11/3(/3", "", "/3"], ["=>11", "", "11"],
         ["変更前->11/3", "）", "11/3"], ["候補→/11", "", "/11"], ["再調整⇒20261129", "", "20261129"],
         ["予定,11", "、", "11"], ["予定，11", "、", "11"]]
-        Assert(EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true),
+        Assert(EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true, entry[1]),
             "numeric date matches context " entry[1] entry[2])
     for entry in [["https://example/29", "", "/29"], ["www.example.com/3", "", "/3"], ["C:/3", "", "/3"],
         ["C:3", "", "3"], ["file:/3", "", "/3"],
@@ -338,18 +375,28 @@ CheckDateTime() {
         ["C:/folder name 2026/12/03(/3", "", "/3"], ["\\server\share/2026/12/03（/3", "", "/3"],
         ["nested/folder(/3", "", "/3"], ["nested/2026/12/03(/3", "", "/3"], ["2026/12/03(folder/3", "", "/3"],
         ["2026/02/29(/3", "", "/3"], ["abc2026/12/03(/3", "", "/3"],
-        ["test123", "", "23"], ["test11", "0", "11"], ["test3", "件", "3"], ["test11/20", "x", "11/20"],
+        ["test123", "", "23"], ["test11", "0", "11"], ["test3", "x", "3"], ["test11/20", "x", "11/20"],
         ["https://example/test11", "", "11"], ["C:/folder name test3", "", "3"],
         ["nested/test11/20", "", "11/20"], ["./test11/20", "", "11/20"], ["www.exampletest11", "", "11"],
-        ["test20261129", "", "20261129"], ["予定3", "件", "3"], ["予定20261129", "", "20261129"],
+        ["test20261129", "", "20261129"], ["予定3", "９", "3"], ["予定3", "_", "3"],
+        ["予定3", "．", "3"], ["予定3", "%", "3"], ["予定3", "\", "3"],
+        ["nested/予定3", "件", "3"], ["nested/予定20261129", "確", "20261129"],
         ["https://example/予定3", "", "3"], ["C:/folder name予定3", "", "3"],
         ["12:3", "", "3"], ["１２：3", "", "3"], ["113", "", "3"],
         ["3.3", "", "3"], ["1,11", "", "11"], ["１，11", "", "11"], ["11", ",", "11"], ["11", "，", "11"],
         ["abc>11", "", "11"], ["https://example/=>11", "", "11"], ["C:/folder name=>11", "", "11"],
         ["C:/folder name,11", "", "11"], ["203", "", "/3"], ["2026/11/29", "(", "2026/11/29"],
         ["2026/11/29", "（", "2026/11/29"], ["29", "1", "29"], ["29", "/", "29"]]
-        Assert(!EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true),
+        Assert(!EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true, entry[1]),
             "numeric date refuses adjoining text " entry[1] entry[2])
+    for token in ["3", "11/20"] {
+        field := {Before: "test" token, After: "確認"}
+        Assert(!EacDateTimeSuggestions.Matches(field, token, true, token)
+            && EacDateTimeSuggestions.Matches(field, token, true, "test" token),
+            "short date requires observation of the adjoining ASCII label " token)
+    }
+    Assert(EacDateTimeSuggestions.Matches({Before: "test/3", After: "確認"}, "/3", true, "/3"),
+        "an explicit slash day may follow an existing ASCII label")
     Assert(!EacDateTimeSuggestions.Matches({Before: "（today", After: "）"}, "today", false),
         "relative date requires an independent token")
     Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "（/03", After: "）"}, "3") == "/03",

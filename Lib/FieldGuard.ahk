@@ -124,8 +124,34 @@ class EacFieldGuard {
         if offset < 0 || !(SubStr(before, offset + 1) == word)
             return false
         preceding := offset > 0 ? SubStr(before, offset, 1) : ""
-        if offset > 0 && RegExMatch(preceding, "[A-Za-z0-9_@:/.'-]")
-            return false
-        return boundary || !RegExMatch(SubStr(field.After, 1, 1), "[A-Za-z0-9_@:/.'-]")
+        return this.IsTokenBoundary(preceding) && (boundary || this.IsTokenBoundary(SubStr(field.After, 1, 1)))
     }
+
+    static MatchesAppended(field, word) {
+        if !field || !RegExMatch(word, "^[A-Za-z]+\z")
+            return false
+        before := field.Before, after := SubStr(field.After, 1, 1)
+        offset := StrLen(before) - StrLen(word)
+        if offset < 1 || !(SubStr(before, offset + 1) == word)
+            || !this.IsTokenBoundary(after) || after = "\"
+            return false
+        left := SubStr(before, 1, offset)
+        if !RegExMatch(left, "[A-Za-z]+\z", &label)
+            return false
+        preceding := label.Pos > 1 ? SubStr(left, label.Pos - 1, 1) : ""
+        if !this.IsTokenBoundary(preceding) || (label.Pos = 1 && StrLen(before) >= 128)
+            return false
+
+        RegExMatch(left, "[^\r\n]*\z", &line)
+        RegExMatch(left, "\S*\z", &segment)
+        return !this.HasPathMarker(line[0]) && !RegExMatch(segment[0], "[@/:=?&#%+]")
+            && !RegExMatch(label[0] word, "i)^(?:token|secret|password|api[_.-]?key|bearer|authorization)")
+            && !RegExMatch(SubStr(left, 1, label.Pos - 1),
+                "i)(?:^|[\s,;])(?:token|secret|password|api[_.-]?key|bearer|authorization)[\s:=]+(?:bearer\s+)?\z")
+    }
+
+    static HasPathMarker(text) =>
+        RegExMatch(text, "i)(?://|\\|(?<![a-z0-9_.-])(?:[a-z]:[/0-9]|file:/|www\.|\.{1,2}/))")
+
+    static IsTokenBoundary(character) => !RegExMatch(character, "[A-Za-z0-9_@:/.'-]")
 }
