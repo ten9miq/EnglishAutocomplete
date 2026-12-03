@@ -72,8 +72,9 @@ class EacDateTimeSuggestions {
                 && (!InStr(nearby, "/") || this.FollowsParenthesisAfterDate(left, nearby))
         if previous = ":" || previous = "："
             return offset = 1 || !RegExMatch(SubStr(left, -2, 1), "^[\p{N}:：]$")
-        if RegExMatch(token, "^[0-9]{1,2}\z") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$") {
-            ; A drive or UNC path can span whitespace before the Japanese name.
+        if RegExMatch(left, "(?:=>|->|[→⇒]|(?<!\p{N})[,，])\z")
+            || (RegExMatch(token, "^[0-9]{1,2}\z") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$")) {
+            ; A drive or UNC path can span whitespace before a label or separator.
             RegExMatch(left, "[^\r\n]*\z", &line)
             return !this.HasPathMarker(line[0])
         }
@@ -129,8 +130,8 @@ class EacDateTimeSuggestions {
             slash := this.SlashDate(stamp)
             monthDay := SubStr(slash, 6)
             compact := SubStr(stamp, 1, 8)
-            return [slash weekday, slash, monthDay, StrReplace(slash, "/", "_"), compact,
-                monthDay weekday, StrReplace(monthDay, "/", "_"), SubStr(compact, 5), StrReplace(slash, "/", "-")]
+            return [slash weekday, monthDay weekday, slash, monthDay, StrReplace(slash, "/", "_"),
+                compact, StrReplace(monthDay, "/", "_"), SubStr(compact, 5), StrReplace(slash, "/", "-")]
         }
         if date.Kind = "Day" {
             stamp := DateAdd(now, date.Offset, "Days")

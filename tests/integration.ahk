@@ -321,7 +321,7 @@ RunDateTimeTests() {
         Assert(TestEdit.Value == "prefix " expected " tail", "date edit preserves neighboring text " pair[1])
     }
 
-    for entry in [["abc", "/3", "）tail", 4], ["予定", "3", "、次", 5], ["（", "11/3", "）", 7],
+    for entry in [["abc", "/3", "）tail", 6], ["予定", "3", "、次", 5], ["（", "11/3", "）", 7],
         ["（", "/03", "）", 8]] {
         Prepare()
         TestEdit.Value := entry[3]
@@ -349,7 +349,19 @@ RunDateTimeTests() {
     expected := App.Items[5].Word
     App.Action(bindings["^!5"])
     Sleep 100
-    Assert(TestEdit.Value == "既存" expected "）", "direct selection inserts the compact format in the fixture")
+    Assert(TestEdit.Value == "既存" expected "）", "direct selection inserts the fifth format in the fixture")
+
+    Prepare()
+    TypeFixture("=>11")
+    Assert(TestEdit.Value == "=>11" && App.Tracker.DateRun == "11" && App.Visible && App.Items[1].DateToken == "11",
+        "actual InputHook shows a day typed immediately after an arrow")
+    expected := SubStr(App.Items[1].Word, 6)
+    Assert(App.Items[2].Word == expected, "the second candidate keeps the weekday without the year")
+    SendFixture("{Tab}")
+    Sleep 100
+    SendFixture("2")
+    Sleep 100
+    Assert(!App.Visible && TestEdit.Value == "=>" expected, "number selection replaces the date and preserves the arrow")
 
     for key in ["2", "{Numpad2}"] {
         Prepare()

@@ -266,8 +266,8 @@ CheckDateTime() {
         if entry.Length = 3
             Assert(items.Length = 1, "date with a year only appends the weekday " entry[1])
     }
-    shortFormats := ["2026/11/03(火)", "2026/11/03", "11/03", "2026_11_03", "20261103",
-        "11/03(火)", "11_03", "1103", "2026-11-03"]
+    shortFormats := ["2026/11/03(火)", "11/03(火)", "2026/11/03", "11/03", "2026_11_03",
+        "20261103", "11_03", "1103", "2026-11-03"]
     for token in ["3", "03", "/3", "/03", "11/3"] {
         items := DateItems(token, stamp)
         Assert(items.Length = shortFormats.Length, "short date format count " token)
@@ -281,8 +281,9 @@ CheckDateTime() {
         items := DateItems("11/03", stamp, [], limit)
         Assert(items.Length = Min(limit, 8), "short date count without identical candidate and limit " limit)
         for index, item in items
-            Assert(item.Word == shortFormats[index + (index >= 3)], "short date order with limit " limit " " index)
+            Assert(item.Word == shortFormats[index + (index >= 4)], "short date order with limit " limit " " index)
     }
+    Assert(DateItems("12", "20261203143508")[2].Word == "12/12(土)", "month and day with weekday ranks second")
     for token in ["0", "32", "31", "/", "/0", "/31", "/32", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
         "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", ";D", ";date"]
         Assert(!DateItems(token, stamp).Length, "invalid or incomplete date " token)
@@ -309,7 +310,9 @@ CheckDateTime() {
         ["予定3", "", "3"], ["かな03", "、", "03"], ["スケジュールー29", "）", "29"],
         ["（11/3", "）", "11/3"], ["prefix;29", "", "29"], ["abc/3", "", "/3"], ["予定/3", "】", "/3"],
         ["2026/12/03(/3", "", "/3"], ["2026/12/03（/3", "）", "/3"],
-        ["予定：2026/12/03(/3", "", "/3"], ["11/3(/3", "", "/3"]]
+        ["予定：2026/12/03(/3", "", "/3"], ["11/3(/3", "", "/3"], ["=>11", "", "11"],
+        ["変更前->11/3", "）", "11/3"], ["候補→/11", "", "/11"], ["再調整⇒20261129", "", "20261129"],
+        ["予定,11", "、", "11"], ["予定，11", "、", "11"]]
         Assert(EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true),
             "numeric date matches context " entry[1] entry[2])
     for entry in [["https://example/29", "", "/29"], ["www.example.com/3", "", "/3"], ["C:/3", "", "/3"],
@@ -322,7 +325,9 @@ CheckDateTime() {
         ["abc3", "", "3"], ["予定3", "件", "3"], ["予定20261129", "", "20261129"],
         ["https://example/予定3", "", "3"], ["C:/folder name予定3", "", "3"],
         ["12:3", "", "3"], ["１２：3", "", "3"], ["113", "", "3"],
-        ["3.3", "", "3"], ["203", "", "/3"], ["2026/11/29", "(", "2026/11/29"],
+        ["3.3", "", "3"], ["1,11", "", "11"], ["１，11", "", "11"], ["11", ",", "11"], ["11", "，", "11"],
+        ["abc>11", "", "11"], ["https://example/=>11", "", "11"], ["C:/folder name=>11", "", "11"],
+        ["C:/folder name,11", "", "11"], ["203", "", "/3"], ["2026/11/29", "(", "2026/11/29"],
         ["2026/11/29", "（", "2026/11/29"], ["29", "1", "29"], ["29", "/", "29"]]
         Assert(!EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true),
             "numeric date refuses adjoining text " entry[1] entry[2])
