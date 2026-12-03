@@ -51,7 +51,7 @@ TestEdit := TestField(ControlGetHwnd("Edit1", "ahk_id " fixtureHwnd))
 Password := TestField(ControlGetHwnd("Edit2", "ahk_id " fixtureHwnd))
 Other := TestField(ControlGetHwnd("Edit3", "ahk_id " fixtureHwnd))
 ReadOnlyEdit := TestField(ControlGetHwnd("Edit4", "ahk_id " fixtureHwnd))
-if DateIdleOnly {
+if DateIdleOnly || DateTimeOnly {
     WinActivate "ahk_id " fixtureHwnd
     if !WinWaitActive("ahk_id " fixtureHwnd, , 3) {
         Record("SKIP disposable fixture did not receive foreground; no keys sent")
@@ -450,13 +450,13 @@ RunDateTimeTests() {
     Assert(App.Visible && App.Items[1].DateToken == ";dt" && !App.Selected, "longer shortcut invalidates the prior selection")
 
     for token in ["2026/02/29", "https://fixture/2024/02/29", "x/2024/02/29", "2024/02-29",
-        "https://fixture/3", "C:/3", "\\server\share/3", "12:3", "abc3", "1234567890123",
+        "https://fixture/3", "C:/3", "\\server\share/3", "12:3", "test123", "test32", "1234567890123",
         "https://fixture/2026/12/03(/3", "C:/folder name 2026/12/03(/3", "nested/folder(/3"] {
         Prepare()
         EnterDateFixtureText(token)
         Assert(!App.Visible && TestEdit.Value == token, "native field refuses unsafe or invalid date " token)
     }
-    for prefix in ["https://fixture/", "C:/", "nested/folder/", "12:", "abc", "2026/11-", "13/", "1234567890"] {
+    for prefix in ["https://fixture/", "C:/", "nested/folder/", "12:", "test12", "2026/11-", "13/", "1234567890"] {
         Prepare()
         TestEdit.Value := prefix
         SendMessage 0xB1, StrLen(prefix), StrLen(prefix), TestEdit.Hwnd
@@ -468,6 +468,18 @@ RunDateTimeTests() {
     SendMessage 0xB1, 0, 0, TestEdit.Hwnd
     EnterDateFixtureText("2024/02/29")
     Assert(!App.Visible && TestEdit.Value == "2024/02/29(日)", "weekday already after the caret prevents a duplicate")
+
+    for entry in [["test", "3"], ["test", "11"], ["test", "11/20"], ["対応", "11/20"]] {
+        Prepare()
+        TestEdit.Value := "）tail"
+        SendMessage 0xB1, 0, 0, TestEdit.Hwnd
+        EnterDateFixtureText(entry[1] entry[2])
+        Assert(App.Visible && App.Items[1].DateToken == entry[2], "native editor recognizes the date after a label")
+        expected := App.Items[1].Word
+        App.Action(bindings["tab"])
+        CommitFixtureDate()
+        Assert(TestEdit.Value == entry[1] expected "）tail", "native editor preserves the label and right boundary")
+    }
 
     Prepare()
     EnterDateFixtureText("abc/3")

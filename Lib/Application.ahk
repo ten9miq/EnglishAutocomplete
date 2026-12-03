@@ -27,6 +27,8 @@ class EacApplication {
     ImeRecovery := false
     ImeRecoveryPolling := false
     DateNavigationProof := false
+    SelectedTabProof := false
+    TabSelected := false
     Accepting := false
     AcceptScopeKey := ""
     EnterLatched := false
@@ -247,6 +249,8 @@ class EacApplication {
         proof := this.DateNavigationProof
         if proof && (proof.Used || proof.Binding.Vk != vk)
             this.DateNavigationProof := false
+        if vk != 9
+            this.SelectedTabProof := false
         if vk = 0x2E && this.DeleteLatched
             return
         bit := this.ModifierBit(vk)
@@ -578,6 +582,8 @@ class EacApplication {
                 return
             }
             if !EacFieldGuard.StillFocused(target.Field, context) {
+                if target.Field.HasOwnProp("FocusVerifiedAt")
+                    target.Field.FocusVerifiedAt := 0
                 if EacUia.LastHresult != -2146233083
                     this.Reset()
                 return
@@ -757,7 +763,7 @@ class EacApplication {
                 this.Target := snapshot
                 this.ShownGeneration := generation
                 for action in queued
-                    this.AdvanceSelection(action)
+                    this.AdvanceSelection(action, true)
                 this.Visible := true
                 this.NavigationPending := false, this.QueuedNavigation := [], this.QueuedAccept := false
                 if accept && this.Navigating && this.Selected > 0 {
@@ -889,6 +895,23 @@ class EacApplication {
         this.DateNavigationProof := false
         date := this.DateCandidate()
         target := this.Target
+        if this.SelectedTabProof && this.SelectedTabProof.Binding = binding
+            this.SelectedTabProof := false
+        if hotkeyName != "" && this.TabSelected && this.Visible && this.Navigating
+            && !this.NavigationPending && !this.Sending && !this.Accepting
+            && this.ShownGeneration = this.Tracker.Generation && target
+            && target.Field.HasOwnProp("FocusVerifiedAt") && !target.Field.VirtualFocusCandidate
+            && !(date && date.TypedDate) && this.IsTabNavigation(binding) && this.BindingPermitted(binding) {
+            proof := {Binding: binding, HotkeyName: hotkeyName, Generation: this.Tracker.Generation,
+                Target: target, Field: target.Field, Items: this.Items, Selected: this.Selected, At: 0}
+            focusAt := target.Field.FocusVerifiedAt
+            recent := focusAt && A_TickCount - focusAt <= EacUiaFieldProvider.NavigationFocusMaxAge
+            if !this.NavigationTargetValid(binding, !recent) || !this.SelectedTabMatches(proof)
+                return false
+            proof.At := A_TickCount
+            this.SelectedTabProof := proof
+            return true
+        }
         if hotkeyName = "" || !this.Visible || this.NavigationPending || this.Sending || this.Accepting
             || !date || !date.TypedDate || !target || !target.Field.HasOwnProp("Identity")
             || !(binding.Action = "next" || binding.Action = "previous")
@@ -909,6 +932,13 @@ class EacApplication {
         }
         return allowed
     }
+
+    SelectedTabMatches(proof) => this.TabSelected && this.Visible && this.Navigating
+        && !this.NavigationPending && !this.Sending && !this.Accepting
+        && proof.Generation = this.Tracker.Generation && proof.Generation = this.ShownGeneration
+        && proof.Target = this.Target && proof.Field = this.Target.Field
+        && proof.Items = this.Items && proof.Selected = this.Selected
+        && this.BindingPermitted(proof.Binding)
 
     DateNavigationMatches(proof, binding, hotkeyName) {
         return proof.Binding = binding && proof.HotkeyName == hotkeyName
@@ -1013,6 +1043,9 @@ class EacApplication {
             return false
         if binding.StyleOnly && !policy.ImeStyleKeys
             return false
+        if !this.TabSelected && binding.Modifiers = 0 && (binding.Vk = 0x26 || binding.Vk = 0x28)
+            && (binding.Action = "next" || binding.Action = "previous")
+            return false
         if binding.Action = "number" && binding.Modifiers = 0 {
             if !this.Navigating || binding.Number > this.CandidateCount()
                 return false
@@ -1030,7 +1063,7 @@ class EacApplication {
 
     FocusedTarget(field, context) => EacFieldGuard.NavigationFocused(field, context)
 
-    NavigationTargetValid(binding) {
+    NavigationTargetValid(binding, checkField := true) {
         generation := this.Tracker.Generation
         target := this.Target
         if !target
@@ -1047,16 +1080,18 @@ class EacApplication {
                 this.LastTabDecision := 5
             return false
         }
-        focused := this.FocusedTarget(target.Field, context)
+        focused := !checkField || this.FocusedTarget(target.Field, context)
         if binding.Vk = 9
             this.LastTabDecision := focused ? 7 : 6
         return focused && target = this.Target && generation = this.Tracker.Generation
     }
 
+    IsTabNavigation(binding) => binding.Vk = 9 && (binding.Modifiers & ~4) = 0
+        && (binding.Action = "next" || binding.Action = "previous")
+
     CanDeferTab(binding) {
         return this.NavigationPending && !this.Sending && !this.Accepting
-            && binding.Vk = 9 && (binding.Modifiers & ~4) = 0
-            && (binding.Action = "next" || binding.Action = "previous")
+            && this.IsTabNavigation(binding)
             && A_TickCount - this.LastInputAt <= 350 && this.Items.Length
             && !this.Tracker.Blocked && EacSuggestionEngine.ValidPrefix(this.Tracker.Word)
             && this.BindingPermitted(binding) && this.NavigationTargetValid(binding)
@@ -1070,7 +1105,7 @@ class EacApplication {
             && this.BindingPermitted(binding) && this.NavigationTargetValid(binding)
     }
 
-    AdvanceSelection(action) {
+    AdvanceSelection(action, fromTab := false) {
         if !this.Items.Length
             return
         if !this.Navigating || this.Selected < 1
@@ -1078,11 +1113,27 @@ class EacApplication {
         else
             this.Selected := Mod(this.Selected - 1 + (action = "previous" ? -1 : 1) + this.Items.Length, this.Items.Length) + 1
         this.Navigating := true
+        this.TabSelected := this.TabSelected || fromTab
         if this.Selected >= this.Config.InitialCandidates
             this.Expanded := true
     }
 
     Action(binding, hotkeyName := "", *) {
+        selectedTab := this.SelectedTabProof
+        if selectedTab && selectedTab.Binding = binding && selectedTab.HotkeyName == hotkeyName {
+            this.SelectedTabProof := false
+            ; The accepted Tab belongs to the popup. Validate the current UIA
+            ; field outside HotIf, and never resend a failed selection key.
+            if A_TickCount - selectedTab.At <= 50 && this.SelectedTabMatches(selectedTab)
+                && this.NavigationTargetValid(binding) && this.NavigationTargetValid(binding, false)
+                && this.SelectedTabMatches(selectedTab) {
+                this.AdvanceSelection(binding.Action, true)
+                this.RenderSelection()
+            } else if selectedTab.Target = this.Target && selectedTab.Generation = this.Tracker.Generation
+                && selectedTab.Selected = this.Selected
+                this.Reset()
+            return
+        }
         if hotkeyName = ""
             this.DateNavigationProof := false
         if this.CanDeferTab(binding) {
@@ -1137,7 +1188,7 @@ class EacApplication {
             return
         }
         if binding.Action = "next" || binding.Action = "previous" {
-            this.AdvanceSelection(binding.Action)
+            this.AdvanceSelection(binding.Action, this.IsTabNavigation(binding))
             this.RenderSelection()
             return
         }
@@ -1154,6 +1205,8 @@ class EacApplication {
 
     ClearSelection() {
         this.DateNavigationProof := false
+        this.SelectedTabProof := false
+        this.TabSelected := false
         this.Selected := 0, this.Navigating := false, this.Expanded := false
     }
     DateCandidate() {

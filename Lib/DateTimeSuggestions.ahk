@@ -73,7 +73,9 @@ class EacDateTimeSuggestions {
         if previous = ":" || previous = "："
             return offset = 1 || !RegExMatch(SubStr(left, -2, 1), "^[\p{N}:：]$")
         if RegExMatch(left, "(?:=>|->|[→⇒]|(?<!\p{N})[,，])\z")
-            || (RegExMatch(token, "^[0-9]{1,2}\z") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$")) {
+            || (RegExMatch(token, "^[0-9]{1,2}\z") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$"))
+            || (RegExMatch(token, "^[0-9]{1,2}(?:/[0-9]{1,2})?\z")
+                && RegExMatch(nearby, "^[A-Za-z\p{Han}\p{Hiragana}\p{Katakana}々ー]+\z")) {
             ; A drive or UNC path can span whitespace before a label or separator.
             RegExMatch(left, "[^\r\n]*\z", &line)
             return !this.HasPathMarker(line[0])

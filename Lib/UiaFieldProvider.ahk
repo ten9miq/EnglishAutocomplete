@@ -618,6 +618,7 @@ class EacUia {
 }
 
 class EacUiaFieldProvider {
+    static NavigationFocusMaxAge := 650
     static Busy := false
     static Api := EacUia
     static Stage := 0
@@ -858,7 +859,8 @@ class EacUiaFieldProvider {
         ; proof maintained by the 400ms idle check (200ms maximum UIA lease),
         ; and recheck exact current focus + critical input properties now.
         ; MSAA inside HotIf can fail while Windows is waiting for the key hook.
-        if context.Key != field.Context.Key || A_TickCount - field.FocusVerifiedAt > 650
+        if context.Key != field.Context.Key || !field.FocusVerifiedAt
+            || A_TickCount - field.FocusVerifiedAt > this.NavigationFocusMaxAge
             return false
         api := this.Api
         try {

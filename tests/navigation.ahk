@@ -14,6 +14,7 @@ Assert(!bindings.Has("space") && !bindings.Has("+space"), "Space and Shift Space
 for key in ["tab", "+tab", "up", "down", "enter", "^!9", "3", "numpad3"]
     Assert(bindings.Has(key), "expected candidate key " key)
 Assert(!app.CanIntercept(bindings["enter"]), "preview alone never intercepts Enter")
+Assert(!app.CanIntercept(bindings["up"]) && !app.CanIntercept(bindings["down"]), "preview leaves arrows to the editor")
 Assert(app.Selected = 0 && !app.Navigating, "prediction starts without any selected row")
 Assert(app.CandidateCount() = 5, "preview contains five candidates")
 Assert(!app.CanIntercept(bindings["3"]), "preview never intercepts ordinary digits")
@@ -67,9 +68,10 @@ Assert(app.CandidateCount() = 5, "a new prefix starts collapsed again")
 app.Action(bindings["^!9"])
 Assert(app.Committed = 9, "ninth direct candidate can be accepted")
 app.Ready()
-app.Action(bindings["down"])
+app.Action(bindings["tab"])
 app.Action(bindings["esc"])
 Assert(!app.Navigating && !app.Visible && !app.Committed, "Esc cancels conversion without commit")
+Assert(!app.TabSelected && !app.CanIntercept(bindings["down"]), "Esc ends ownership of the arrows")
 app.Ready()
 app.Allowed := false
 for key in ["tab", "down", "enter"]
@@ -84,7 +86,7 @@ app.Ready()
 app.Action(bindings["^!space"])
 Assert(app.Committed = 1, "explicit accept can deliberately confirm first preview candidate")
 app.Ready()
-app.Action(bindings["down"])
+app.Action(bindings["tab"])
 app.OnChar(0, " ")
 Assert(!app.Navigating && !app.Visible && app.Tracker.Word == "" && !app.Committed,
     "literal Space during navigation ends conversion without accepting a candidate")
@@ -146,12 +148,18 @@ for binding in dateApp.BuildBindings() {
 }
 for pair in [[dateTab, "$Tab"], [dateDown, "$Down"]] {
     dateApp.ReadyDate()
+    if pair[1] = dateDown {
+        Assert(!dateDown.Condition.Call("$Down"), "typed date preview leaves Down to the editor")
+        dateApp.Action(dateTab)
+        dateApp.FullChecks := 0
+    }
+    next := Mod(dateApp.Selected, dateApp.Items.Length) + 1
     Assert(pair[1].Condition.Call(pair[2]) && dateApp.FullChecks = 1, "date HotIf performs one full check")
     dateApp.Action(pair[1], pair[2])
-    Assert(dateApp.Selected = 1 && dateApp.FullChecks = 1 && dateApp.FocusChecks = 1,
+    Assert(dateApp.Selected = next && dateApp.FullChecks = 1 && dateApp.FocusChecks = 1,
         "the same date navigation key does not repeat the full check")
     dateApp.Action(pair[1], pair[2])
-    Assert(dateApp.Selected = 2 && dateApp.FullChecks = 2 && dateApp.FocusChecks = 1,
+    Assert(dateApp.Selected = Mod(next, dateApp.Items.Length) + 1 && dateApp.FullChecks = 2 && dateApp.FocusChecks = 1,
         "a navigation proof is used only once")
 }
 for change in ["direct", "key", "modifier", "expiry", "release", "generation", "field", "items", "row", "focus", "ime", "during focus", "nested action"] {
@@ -184,6 +192,54 @@ Assert(dateTab.Condition.Call("$Tab") && !dateApp.DateNavigationProof, "invalida
 dateApp.Action(dateTab, "$Tab")
 Assert(dateApp.FullChecks = 2, "a condition interrupted before publication uses the normal action check")
 
+uiaApp := SelectedTabApp()
+uiaBindings := Map()
+for binding in uiaApp.BuildBindings()
+    uiaBindings[StrLower(binding.Key)] := binding
+uiaTab := uiaBindings["tab"], uiaBack := uiaBindings["+tab"]
+uiaApp.ReadyUia()
+Assert(uiaTab.Condition.Call("$Tab") && uiaApp.FocusChecks = 1 && !uiaApp.SelectedTabProof,
+    "first Tab needs a live UIA check")
+uiaApp.Action(uiaTab, "$Tab")
+Assert(uiaApp.TabSelected && uiaApp.Selected = 1 && uiaApp.FocusChecks = 2, "first Tab actually starts selection")
+Assert(uiaTab.Condition.Call("$Tab") && uiaApp.FocusChecks = 2, "second Tab uses recent UIA evidence in HotIf")
+uiaApp.OnKeyUp(0, 9, 0)
+uiaApp.Action(uiaTab, "$Tab")
+Assert(uiaApp.Selected = 2 && !uiaApp.SelectedTabProof && uiaApp.FocusChecks = 3,
+    "second Tab validates current UIA only once and survives key release before action")
+uiaApp.Target.Field.FocusVerifiedAt -= 651
+Assert(uiaBack.Condition.Call("$+Tab") && uiaApp.FocusChecks = 4, "expired UIA evidence uses a live check in HotIf")
+uiaApp.Action(uiaBack, "$+Tab")
+Assert(uiaApp.Selected = 1 && uiaApp.FocusChecks = 5, "live fallback still navigates after selection has aged")
+
+for change in ["element in the same window", "focus", "IME", "IME during action", "replaced items", "items replaced during action", "expired action"] {
+    uiaApp.ReadyUia()
+    uiaApp.Action(uiaTab)
+    Assert(uiaTab.Condition.Call("$Tab"), "selected Tab is accepted before " change)
+    switch change {
+        case "element in the same window": uiaApp.FocusAllowed := false
+        case "focus": uiaApp.FocusKey := "elsewhere"
+        case "IME": uiaApp.Ime.Allowed := false
+        case "IME during action": uiaApp.DuringFocus := (*) => uiaApp.Ime.Allowed := false
+        case "replaced items": uiaApp.Items := uiaApp.Items.Clone()
+        case "items replaced during action": uiaApp.DuringFocus := (*) => uiaApp.Items := uiaApp.Items.Clone()
+        case "expired action": uiaApp.SelectedTabProof.At -= 51
+    }
+    uiaApp.Action(uiaTab, "$Tab")
+    Assert(!uiaApp.Visible && !uiaApp.TabSelected && !uiaApp.Selected && !uiaApp.SelectedTabProof,
+        "accepted Tab clears a lost selection after " change)
+}
+uiaApp.ReadyUia(), uiaApp.Action(uiaBack)
+Assert(uiaApp.Selected = uiaApp.Items.Length && uiaApp.TabSelected && uiaApp.CanIntercept(uiaBindings["up"]),
+    "first Shift Tab selects the last row and enables arrows")
+uiaApp.OnChar(0, "d")
+Assert(!uiaApp.TabSelected && !uiaApp.CanIntercept(uiaBindings["up"]), "new text ends arrow ownership")
+uiaApp.ReadyUia(), uiaApp.Target.Field.VirtualFocusCandidate := true
+uiaApp.Action(uiaTab)
+uiaApp.FocusChecks := 0
+Assert(uiaTab.Condition.Call("$Tab") && uiaApp.FocusChecks = 1 && !uiaApp.SelectedTabProof,
+    "virtual UIA keeps its existing synchronous focus check")
+
 FileAppend "PASS navigation_checks=" Checks " AHK=" A_AhkVersion "`n", "*"
 ExitApp 0
 
@@ -207,6 +263,7 @@ class NavigationApp extends EacApplication {
         this.Ime := NavigationIme()
     }
     Ready() {
+        this.ClearSelection()
         this.NavigationPending := false, this.QueuedNavigation := [], this.QueuedAccept := false
         this.Gui.Visible := true
         this.Allowed := true
@@ -234,6 +291,7 @@ class NavigationApp extends EacApplication {
     Reset(*) {
         this.NavigationPending := false, this.QueuedNavigation := [], this.QueuedAccept := false
         this.Visible := false, this.Navigating := false, this.Selected := 0, this.Committed := 0
+        this.ClearSelection()
     }
     Commit() {
         if !this.Allowed {
@@ -242,6 +300,7 @@ class NavigationApp extends EacApplication {
         }
         this.Committed := this.Selected
         this.Visible := false, this.Navigating := false, this.Selected := 0
+        this.ClearSelection()
         return true
     }
     Modifiers() => 0
@@ -281,7 +340,7 @@ class DateNavigationApp extends NavigationApp {
         callback := this.DuringFull, this.DuringFull := false
         if callback
             callback()
-        return this.FocusKey = this.Target.Context.Key && this.Ime.Allowed
+        return this.FocusKey = this.Target.Context.Key && this.Ime.Allowed && this.BindingPermitted(binding)
     }
     FocusedTarget(field, context) {
         this.FocusChecks += 1
@@ -291,5 +350,23 @@ class DateNavigationApp extends NavigationApp {
         return true
     }
     RenderSelection() {
+    }
+}
+
+class SelectedTabApp extends NavigationApp {
+    ReadyUia() {
+        this.Ready()
+        this.FocusKey := "test", this.FocusAllowed := true, this.FocusChecks := 0, this.DuringFocus := false
+        this.Target.Field := {Identity: "editor", Provider: "UIA", Anchor: false,
+            VirtualFocusCandidate: false, FocusVerifiedAt: A_TickCount}
+    }
+    CurrentContext() => {Key: this.FocusKey}
+    FocusedTarget(field, context) {
+        this.FocusChecks += 1
+        if this.DuringFocus
+            this.DuringFocus.Call()
+        if this.FocusAllowed
+            field.FocusVerifiedAt := A_TickCount
+        return this.FocusAllowed
     }
 }

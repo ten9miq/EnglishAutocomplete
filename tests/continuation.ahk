@@ -302,6 +302,28 @@ CheckDateRanking(app, user, bindings) {
         app.Action(bindings["tab"])
         Assert(app.Commit() && DateFixtureKeys == expected && user.DateFormatCounts().Get("ymd-hyphen", 0) = 2,
             "learning opt-out uses the saved ranking and does not update it")
+
+        for label in ["test3", "test11", "対応11/20"] {
+            PreviewRankedDate(app, label)
+            Assert(app.Visible && app.Items[1].FormatId == "ymd-hyphen", "labeled date uses the saved ranking " label)
+        }
+        PreviewRankedDate(app, "test11")
+        Assert(app.Items[1].DateToken == "11" && SubStr(app.Items[1].Word, -2) == "11",
+            "two digits after an ASCII label alone mean a day this month")
+        app.OnChar(0, "/"), app.Before .= "/", app.Refresh()
+        Assert(!app.Visible, "incomplete labeled month does not show a day candidate")
+        app.OnChar(0, "20"), app.Before .= "20", app.Refresh()
+        Assert(app.Visible && app.Items[1].DateToken == "11/20" && SubStr(app.Items[1].Word, 5) == "-11-20",
+            "the completed month and day replace the day-only preview")
+        expected := "{Backspace 5}{Text}" app.Items[1].Word
+        app.Action(bindings["tab"])
+        Assert(app.Commit() && DateFixtureKeys == expected, "committing a labeled date replaces only the date portion")
+
+        for text in ["test123", "test32", "test11/32", "https://fixture/test11/20", "folder/test11/20",
+            "C:/folder name test11", "test20261129"] {
+            PreviewRankedDate(app, text)
+            Assert(!app.Visible || !app.DateCandidate(), "unsafe or invalid labeled date does not show a date " text)
+        }
     } finally {
         EacFieldGuard.DefineProp("Context", contextMethod)
         app.DeleteProp("Commit")
