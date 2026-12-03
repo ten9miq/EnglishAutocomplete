@@ -73,7 +73,7 @@ class MouseWatchApp extends EacApplication {
         this.KeyBindings := []
         this.TickCallback := (*) => 0
         this.RefreshCallback := (*) => 0
-        this.DateImeCallback := (*) => 0
+        this.ImeRecoveryCallback := (*) => 0
     }
     Reset(*) {
         this.Visible := false

@@ -40,10 +40,7 @@ class EacFieldGuard {
             ; password/readonly Edit must never fall through to another provider.
             if !this.IsNativeEditor(cls)
                 return EacUiaFieldProvider.Read(context, &retryTarget)
-            style := WinGetStyle("ahk_id " context.Focus)
-            if style & 0x820 ; ES_PASSWORD or ES_READONLY
-                return false
-            if !this.Message(context.Focus, 0xD2, 0, 0, &password) || password
+            if !this.NativeWritable(context)
                 return false
             if !this.Message(context.Focus, 0xB0, 0, 0, &selection)
                 return false
@@ -71,13 +68,16 @@ class EacFieldGuard {
 
     static IsNativeEditor(cls) => RegExMatch(cls, "i)^(?:Edit|RichEdit(?:20[AW]|50[AW]|D2DPT)?)$")
 
+    static NativeWritable(context) => !(WinGetStyle("ahk_id " context.Focus) & 0x820) ; ES_PASSWORD or ES_READONLY
+        && this.Message(context.Focus, 0xD2, 0, 0, &password) && !password
+
     static FocusIdentity(context) {
         try {
             cls := WinGetClass("ahk_id " context.Focus)
             if cls = "SakuraView182"
                 return {Context: context, Provider: "Sakura182"}
             if this.IsNativeEditor(cls)
-                return {Context: context, Provider: "Native"}
+                return this.NativeWritable(context) ? {Context: context, Provider: "Native"} : false
             return EacUiaFieldProvider.FocusIdentity(context)
         }
         return false

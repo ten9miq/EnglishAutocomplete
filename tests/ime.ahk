@@ -65,6 +65,7 @@ for changedAt in [1,2,3] {
 }
 provider := RetryIme([{Ok:false,Error:1460},{Ok:false,Error:1460},{Ok:true,Open:0}])
 Assert(!provider.GetState(context).Allowed && provider.Reads = 2, "two failed queries stop without cached state or third attempt")
+TestInputRecovery()
 FileAppend "PASS ime_checks=" Checks " AHK=" A_AhkVersion "`n", "*"
 ExitApp 0
 
@@ -76,6 +77,109 @@ Assert(condition, description) {
     Checks += 1
     if !condition
         throw Error(description)
+}
+
+TestInputRecovery() {
+    DetectHiddenWindows true ; use the test script's hidden window as a process identity
+    fixture := Gui()
+    try {
+        editor := fixture.AddEdit()
+        password := fixture.AddEdit("Password")
+        readonly := fixture.AddEdit("ReadOnly")
+        Assert(EacFieldGuard.FocusIdentity({Focus: editor.Hwnd}), "native editable field can be observed during composition")
+        Assert(!EacFieldGuard.FocusIdentity({Focus: password.Hwnd}) && !EacFieldGuard.FocusIdentity({Focus: readonly.Hwnd}),
+            "native password and read-only fields do not arm IME recovery")
+    } finally fixture.Destroy()
+    app := ImeRecoveryApp()
+    app.Arm("confi")
+    app.OnChar(0, "confi")
+    app.Refresh()
+    Assert(app.ImeRecovery && !app.Visible && app.Tracker.Word == "", "normal refresh clears composing text but retains key observation")
+    app.OnKeyDown(0, 0x1D, 0x7B)
+    app.PollImeRecovery()
+    Assert(app.ImeRecovery && !app.Visible, "Muhenkan alone leaves open IME in control")
+    app.Ime.Open := false
+    Assert(!app.PollImeRecovery() && app.ImeRecovery.OffAt, "IME OFF can precede publication of the word")
+    app.Before := "予定ConFi"
+    Assert(app.PollImeRecovery() && app.Visible && app.Selected = 0 && app.Tracker.Word == "ConFi"
+        && app.Items[1].Word == "ConFident" && !app.ImeRecovery, "committed ASCII word restores normal unselected candidates and casing")
+    app.Before .= "d"
+    app.OnChar(0, "d")
+    app.Refresh()
+    Assert(app.Visible && app.Tracker.Word == "ConFid", "the next typed letter extends the recovered prefix")
+
+    for pair in [["3", "予定3"], ["20261129", "20261129"]] {
+        app.Arm(pair[1])
+        app.Before := pair[2], app.Ime.Open := false
+        Assert(app.PollImeRecovery() && app.Visible && app.Items[1].DateToken == pair[1]
+            && app.Tracker.Word == "", "numeric recovery still restores a typed date " pair[1])
+    }
+    for pair in [["こんふぃ", ""], ["confiこんふぃ", ""], ["ｃｏｎｆｉ", ""], ["config", ""],
+        ["https://confi", ""], ["xconfi", ""], ["confi", "g"]] {
+        app.Arm("confi")
+        app.Before := pair[1], app.After := pair[2], app.Ime.Open := false
+        Assert(!app.PollImeRecovery() && !app.Visible, "unobserved, non-ASCII or unsafe token is not recovered " pair[1] pair[2])
+    }
+    for failure in ["new focus", "new UIA element", "unknown IME", "read-only field", "expired", "Escape"] {
+        app.Arm("confi")
+        app.Before := "confi", app.Ime.Open := false
+        switch failure {
+            case "new focus": app.Context.Key := "other"
+            case "new UIA element": app.Identity := "other"
+            case "unknown IME": app.Ime.Known := false
+            case "read-only field": app.Readable := false
+            case "expired": app.ImeRecovery.Expires := A_TickCount - 1
+            case "Escape": app.OnKeyDown(0, 0x1B, 0x01)
+        }
+        Assert(!app.PollImeRecovery() && !app.ImeRecovery && !app.Visible, "word recovery is cancelled by " failure)
+    }
+}
+
+class ImeRecoveryApp extends EacApplication {
+    __New() {
+        this.Config := {Enabled: true, MinLength: 2, MaxCandidates: 9, InitialCandidates: 5, DebounceMs: 30,
+            Policy: (*) => {Enabled: true, Learning: false}}
+        this.Tracker := EacInputTracker()
+        this.Gui := {Hide: (*) => 0, Show: (*) => 0}
+        this.Ime := RecoveryIme()
+        this.Engine := {Search: (engine, prefix) => [{Word: prefix (SubStr(prefix, -1) = "d" ? "ent" : "dent")}]}
+        this.ImeRecoveryCallback := (*) => 0
+        this.RefreshCallback := (*) => 0
+    }
+    Arm(keys) {
+        this.Reset()
+        this.Context := {Hwnd: A_ScriptHwnd, Focus: A_ScriptHwnd, Thread: 1, Key: "fixture"}
+        this.Before := "", this.After := "", this.Identity := "fixture", this.Readable := true
+        this.Ime.Open := true, this.Ime.Known := true
+        for key in StrSplit(StrUpper(keys))
+            this.OnKeyDown(0, Ord(key), 0)
+        this.PollImeRecovery()
+        Assert(this.ImeRecovery && this.ImeRecovery.Field && !this.Visible, "physical keys bind to the open IME field " keys)
+    }
+    Modifiers() => 0
+    CurrentContext() => this.Context.Clone()
+    ImeRecoveryFocus(context) => {Context: context, Provider: "UIA", Identity: this.Identity}
+    Snapshot(&retryTarget := false) {
+        if !this.Ime.Open && this.Readable {
+            context := this.CurrentContext()
+            field := this.ImeRecoveryFocus(context)
+            field.Before := this.Before, field.After := this.After, field.Anchor := {Found: true}
+            return {Context: context, Field: field, Policy: this.Config.Policy(""), Ime: this.Ime.GetState(context)}
+        }
+        this.SafetyReason := this.Ime.Open ? "NativeIMEPriority" : "UIAReadOnlyOrRange"
+        return false
+    }
+    RuntimeFault(err, source, record := true) {
+        throw err
+    }
+}
+
+class RecoveryIme extends EacImeStateProvider {
+    NativePriority := true
+    Known := true
+    Open := true
+    ReadOpenState(context) => {Known: this.Known, Layout: 0x411, Open: this.Open,
+        Reason: this.Known ? (this.Open ? "IMEOpen" : "IMEClosed") : "UnknownIME"}
 }
 
 class TestIme extends EacImeStateProvider {

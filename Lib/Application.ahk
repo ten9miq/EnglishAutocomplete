@@ -24,8 +24,8 @@ class EacApplication {
     TextRetryAt := 0
     TextRetryTarget := false
     NoDateCandidate := false
-    DateImeWatch := false
-    DateImePolling := false
+    ImeRecovery := false
+    ImeRecoveryPolling := false
     DateNavigationProof := false
     Accepting := false
     AcceptScopeKey := ""
@@ -55,7 +55,7 @@ class EacApplication {
         this.Ime.NativePriority := true ; an open IME owns conversion and its keys
         this.RefreshCallback := ObjBindMethod(this, "Refresh")
         this.TickCallback := ObjBindMethod(this, "Tick")
-        this.DateImeCallback := ObjBindMethod(this, "PollDateIme")
+        this.ImeRecoveryCallback := ObjBindMethod(this, "PollImeRecovery")
         this.KeyBindings := []
         if start
             this.Start()
@@ -79,7 +79,7 @@ class EacApplication {
             this.Hook.Stop()
         SetTimer this.TickCallback, 0
         SetTimer this.RefreshCallback, 0
-        SetTimer this.DateImeCallback, 0
+        SetTimer this.ImeRecoveryCallback, 0
         this.Reset()
         for group in [this.KeyBindings, this.ReleaseBindings, this.MouseBindings] {
             for binding in group {
@@ -101,7 +101,7 @@ class EacApplication {
         ; every unconditional wheel callback counts toward A_MaxHotkeysPerInterval.
         ; Only cached state is inspected; no focus, IME, SQL, or app-text queries.
         return this.Visible || this.Tracker.Word != "" || this.Tracker.DateTail != "" || this.Tracker.Blocked
-            || this.Pending.Length || this.ExcelStart || this.DateImeWatch
+            || this.Pending.Length || this.ExcelStart || this.ImeRecovery
     }
 
     InstallMouse() {
@@ -125,7 +125,7 @@ class EacApplication {
     }
 
     Reset(*) {
-        this.DateImeWatch := false
+        this.ImeRecovery := false
         this.ResetInput()
     }
 
@@ -251,7 +251,8 @@ class EacApplication {
             return
         bit := this.ModifierBit(vk)
         if bit {
-            this.DateImeWatch := false
+            if bit != 4 || (this.ImeRecovery && this.ImeRecovery.Numeric)
+                this.ImeRecovery := false
             this.InputModifierMask |= bit
             return
         }
@@ -261,7 +262,7 @@ class EacApplication {
                     && this.BindingPermitted(binding)
                     return
         }
-        this.ObserveDateImeKey(vk, sc)
+        this.ObserveImeRecoveryKey(vk, sc)
         if this.InputModifierMask & 11 || GetKeyState("Ctrl") || GetKeyState("Alt")
             || GetKeyState("LWin") || GetKeyState("RWin") {
             this.Reset() ; copy/paste/undo/shortcuts invalidate observed text
@@ -304,7 +305,7 @@ class EacApplication {
         if vk = 0x2E || (vk >= 0x21 && vk <= 0x28) || vk = 0x1B
             || (vk >= 0x15 && vk <= 0x1F) || (vk >= 0x70 && vk <= 0x87)
             || (vk >= 0xF0 && vk <= 0xF4) || vk = 0x5B || vk = 0x5C {
-            if this.DateImeWatch
+            if this.ImeRecovery
                 this.ResetInput()
             else this.Reset()
         }
@@ -329,65 +330,70 @@ class EacApplication {
         return 0
     }
 
-    ObserveDateImeKey(vk, sc) {
-        watch := this.DateImeWatch
+    ObserveImeRecoveryKey(vk, sc) {
+        watch := this.ImeRecovery
         now := A_TickCount
         if watch && (watch.OffAt || now >= watch.Expires)
-            this.DateImeWatch := watch := false
+            this.ImeRecovery := watch := false
         digit := (vk >= 0x30 && vk <= 0x39) ? vk - 0x30 : (vk >= 0x60 && vk <= 0x69) ? vk - 0x60 : -1
-        if !watch && digit < 0
+        numeric := digit >= 0
+        letter := vk >= 0x41 && vk <= 0x5A
+        if !watch && !numeric && !letter
             return
-        if !this.Config.Enabled || (this.InputModifierMask | this.Modifiers()) {
-            this.DateImeWatch := false
+        modifiers := this.InputModifierMask | this.Modifiers()
+        if !this.Config.Enabled || (modifiers & (letter ? 11 : 15)) {
+            this.ImeRecovery := false
             return
         }
-        if digit < 0 {
+        if !numeric && !letter {
             ; These keys remain native. In particular, another hook may consume
             ; Muhenkan, so this event can extend the watch but never arms it.
             if watch && (sc = 0x7B || sc = 0x29 || vk = 0x1C || vk = 0x1D || vk = 0x79
                 || (vk = 13 && watch.Field)) {
                 watch.Expires := now + 10000
-            } else this.DateImeWatch := false
+                SetTimer this.ImeRecoveryCallback, -1
+            } else this.ImeRecovery := false
             return
         }
         context := this.CurrentContext()
         if !context {
-            this.DateImeWatch := false
+            this.ImeRecovery := false
             return
         }
-        if watch && context.Key = watch.Context.Key && context.Thread = watch.Context.Thread {
-            ; Retain one character past the longest supported digit-only date.
-            watch.Digits := SubStr(watch.Digits digit, 1, 9)
+        key := numeric ? String(digit) : Chr(vk + 0x20)
+        if watch && numeric = watch.Numeric && context.Key = watch.Context.Key && context.Thread = watch.Context.Thread {
+            ; Keep one extra character so an overlong token cannot be truncated to a valid one.
+            watch.Token := SubStr(watch.Token key, 1, numeric ? 9 : 65)
             watch.Revision += 1
             watch.Expires := now + 10000
             return
         }
-        this.DateImeWatch := {Context: context, Digits: String(digit), Expires: now + 10000,
+        this.ImeRecovery := {Context: context, Token: key, Numeric: numeric, Expires: now + 10000,
             Revision: 0, Field: false, Layout: 0, OffAt: 0}
-        SetTimer this.DateImeCallback, -1
+        SetTimer this.ImeRecoveryCallback, -1
     }
 
-    DateImeFocus(context) => EacFieldGuard.FocusIdentity(context)
+    ImeRecoveryFocus(context) => EacFieldGuard.FocusIdentity(context)
 
-    PollDateIme() {
-        watch := this.DateImeWatch
-        if !watch || this.DateImePolling || this.Sending || this.Accepting
+    PollImeRecovery() {
+        watch := this.ImeRecovery
+        if !watch || this.ImeRecoveryPolling || this.Sending || this.Accepting
             return false
-        this.DateImePolling := true
+        this.ImeRecoveryPolling := true
         try {
             revision := watch.Revision
             context := this.CurrentContext()
             if !this.Config.Enabled || A_TickCount >= watch.Expires || !context
                 || context.Key != watch.Context.Key || context.Thread != watch.Context.Thread {
-                if this.DateImeWatch = watch
-                    this.DateImeWatch := false
+                if this.ImeRecovery = watch
+                    this.ImeRecovery := false
                 return false
             }
             ime := this.Ime.ReadOpenState(context)
-            if this.DateImeWatch != watch || watch.Revision != revision
+            if this.ImeRecovery != watch || watch.Revision != revision
                 return false
             if !ime.Known || (ime.Layout & 0xFFFF) != 0x411 || (watch.Field && ime.Layout != watch.Layout) {
-                this.DateImeWatch := false
+                this.ImeRecovery := false
                 return false
             }
             if !watch.Field {
@@ -395,62 +401,76 @@ class EacApplication {
                 if ime.Open
                     try policy := this.Config.Policy(WinGetProcessName("ahk_id " context.Hwnd))
                 if !policy || !policy.Enabled {
-                    this.DateImeWatch := false
+                    this.ImeRecovery := false
                     return false
                 }
-                field := this.DateImeFocus(context) ; identity only while composing
-                if this.DateImeWatch = watch && watch.Revision = revision {
+                field := this.ImeRecoveryFocus(context) ; identity only while composing
+                if this.ImeRecovery = watch && watch.Revision = revision {
                     if field
                         watch.Field := field, watch.Layout := ime.Layout
-                    else this.DateImeWatch := false
+                    else this.ImeRecovery := false
                 }
                 return false
             }
             if ime.Open {
                 if watch.OffAt
-                    this.DateImeWatch := false ; the IME reopened during recovery
+                    this.ImeRecovery := false ; the IME reopened during recovery
                 return false
             }
             if !watch.OffAt
                 watch.OffAt := A_TickCount
             if A_TickCount - watch.OffAt >= 350 {
-                this.DateImeWatch := false
+                this.ImeRecovery := false
                 return false
             }
-            date := EacDateTimeSuggestions.Describe(watch.Digits)
-            if !date || !EacDateTimeSuggestions.TypedStamp(date, A_Now) {
-                this.DateImeWatch := false
+            if watch.Numeric {
+                date := EacDateTimeSuggestions.Describe(watch.Token)
+                if !date || !EacDateTimeSuggestions.TypedStamp(date, A_Now) {
+                    this.ImeRecovery := false
+                    return false
+                }
+            } else if StrLen(watch.Token) > 64 {
+                this.ImeRecovery := false
                 return false
             }
             retryTarget := false
             snapshot := this.Snapshot(&retryTarget)
-            if this.DateImeWatch != watch || watch.Revision != revision
+            if this.ImeRecovery != watch || watch.Revision != revision
                 return false
             field := snapshot ? snapshot.Field : retryTarget
             if field && (field.Context.Key != context.Key || !EacFieldGuard.SameTarget(field, watch.Field)) {
-                this.DateImeWatch := false
+                this.ImeRecovery := false
                 return false
             }
             if snapshot && (!snapshot.Policy.Enabled || snapshot.Ime.Reason != "IMEClosed"
                 || snapshot.Ime.Layout != ime.Layout) {
-                this.DateImeWatch := false
+                this.ImeRecovery := false
                 return false
             }
-            if snapshot && EacDateTimeSuggestions.ObservedTypedToken(field, watch.Digits) == watch.Digits {
-                if !EacDateTimeSuggestions.MatchesTyped(field, watch.Digits) {
-                    this.DateImeWatch := false
+            token := snapshot ? (watch.Numeric ? EacDateTimeSuggestions.ObservedTypedToken(field, watch.Token)
+                : SubStr(field.Before, -StrLen(watch.Token))) : ""
+            if StrLower(token) == watch.Token {
+                matched := watch.Numeric ? EacDateTimeSuggestions.MatchesTyped(field, token)
+                    : RegExMatch(token, "^[A-Za-z]+\z") && EacFieldGuard.Matches(field, token)
+                if !matched {
+                    this.ImeRecovery := false
                     return false
                 }
                 previousCritical := A_IsCritical
                 Critical "On"
                 try {
-                    if this.DateImeWatch != watch || watch.Revision != revision
+                    if this.ImeRecovery != watch || watch.Revision != revision
                         || A_TickCount - watch.OffAt >= 350 || A_TickCount >= watch.Expires
                         return false
-                    this.DateImeWatch := false
+                    this.ImeRecovery := false
                     this.ResetInput()
-                    this.Tracker.ContextKey := context.Key
-                    this.Tracker.SetDateTail(watch.Digits)
+                    if watch.Numeric {
+                        this.Tracker.ContextKey := context.Key
+                        this.Tracker.SetDateTail(token)
+                    } else {
+                        this.Tracker.Feed(token, context.Key)
+                        this.LearningTracker.Feed(token, context.Key)
+                    }
                     generation := this.Tracker.Generation
                 } finally Critical previousCritical
                 this.Refresh(snapshot, generation)
@@ -458,12 +478,12 @@ class EacApplication {
             }
             ; An OFF transition can precede publication of the committed text.
             if snapshot || this.SafetyReason = "TextChanged"
-                SetTimer this.DateImeCallback, -this.Config.DebounceMs
-            else this.DateImeWatch := false
+                SetTimer this.ImeRecoveryCallback, -this.Config.DebounceMs
+            else this.ImeRecovery := false
         } catch as err {
-            this.RuntimeFault(err, "date-ime")
+            this.RuntimeFault(err, "ime-recovery")
         } finally {
-            this.DateImePolling := false
+            this.ImeRecoveryPolling := false
         }
         return false
     }
@@ -520,7 +540,7 @@ class EacApplication {
         EacHangWatch.Trace(4)
         if !this.Config.Enabled
             return
-        if this.DateImeWatch && this.PollDateIme()
+        if this.ImeRecovery && this.PollImeRecovery()
             return
         if this.Tracker.Word = "" && this.Tracker.DateRun = "" && !this.Visible && !this.Pending.Length
             return ; no caret or UIA work while idle
@@ -627,7 +647,7 @@ class EacApplication {
                     SetTimer this.RefreshCallback, -this.Config.DebounceMs
                     return
                 }
-                if !snapshot && this.SafetyReason = "NativeIMEPriority" && this.DateImeWatch
+                if !snapshot && this.SafetyReason = "NativeIMEPriority" && this.ImeRecovery
                     this.ResetInput()
                 else this.Reset()
                 return

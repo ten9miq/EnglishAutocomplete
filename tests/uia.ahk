@@ -241,6 +241,10 @@ TestRead() {
     }
     api.Reset(), api.UnknownProperty := 30019
     Rejected("unknown password property", "UIAUnavailable", true)
+    api.Reset()
+    Assert(EacUiaFieldProvider.FocusIdentity(api.Native) && !api.TextCalls, "IME observes only the unprotected field identity")
+    api.Reset(), api.Props[30019] := true
+    Assert(!EacUiaFieldProvider.FocusIdentity(api.Native) && !api.TextCalls, "IME does not arm in a password field")
     api.Reset(), api.Ancestor := false
     Rejected("different root ancestor", "UIAWindowMismatch", true)
     api.Reset(), api.SelectionCount := 0

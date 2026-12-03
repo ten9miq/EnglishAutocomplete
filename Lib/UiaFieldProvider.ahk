@@ -636,7 +636,8 @@ class EacUiaFieldProvider {
             element := api.FocusedElement(context, false, &virtualFocus)
             type := api.Property(element, 30003, 3)
             if (type != 50004 && type != 50003 && type != 50030)
-                || (!api.Property(element, 30008, 11) && !virtualFocus) || !api.AncestorMatches(element, context)
+                || (!api.Property(element, 30008, 11) && !virtualFocus) || !api.Property(element, 30010, 11)
+                || api.Property(element, 30019, 11) || !api.AncestorMatches(element, context)
                 return false
             identity := api.Identity(element)
             current := api.FocusedElement(context, element)

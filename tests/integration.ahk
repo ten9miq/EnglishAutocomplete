@@ -603,11 +603,11 @@ RunDateImeTests() {
             App.DateTestUia := provider = "UIA"
             ArmDateImeFixture(modeledIme, "3")
             App.OnKeyDown(0, 0x1D, 0x7B)
-            Assert(App.DateImeWatch && !App.Visible, "Muhenkan leaves native conversion active in " provider)
+            Assert(App.ImeRecovery && !App.Visible, "Muhenkan leaves native conversion active in " provider)
             SetUnobservedDateFixtureText("予定3")
             modeledIme.Open := false
             App.Tick() ; no second Muhenkan notification or OnChar required
-            Assert(App.Visible && App.Selected = 0 && App.Items[1].DateToken == "3" && !App.DateImeWatch,
+            Assert(App.Visible && App.Selected = 0 && App.Items[1].DateToken == "3" && !App.ImeRecovery,
                 "IME close restores the date without a new key in " provider)
             expected := App.Items[1].Word
             App.Selected := 1
@@ -620,10 +620,10 @@ RunDateImeTests() {
         ArmDateImeFixture(modeledIme, "20261129")
         App.OnKeyDown(0, 13, 0x1C)
         modeledIme.Open := false
-        App.PollDateIme()
-        Assert(!App.Visible && App.DateImeWatch.OffAt, "IME close waits for delayed editor publication")
+        App.PollImeRecovery()
+        Assert(!App.Visible && App.ImeRecovery.OffAt, "IME close waits for delayed editor publication")
         SetUnobservedDateFixtureText("20261129")
-        App.PollDateIme()
+        App.PollImeRecovery()
         Assert(App.Visible && App.Items[1].Word == "20261129(日)", "delayed publication yields a valid eight-digit date")
         SetUnobservedDateFixtureText("20261128")
         App.Selected := 1
@@ -643,21 +643,21 @@ RunDateImeTests() {
         Other.Focus()
         modeledIme.Open := false
         App.Tick()
-        Assert(!App.Visible && !App.DateImeWatch, "IME recovery cannot carry over to another field")
+        Assert(!App.Visible && !App.ImeRecovery, "IME recovery cannot carry over to another field")
 
         Prepare()
         ArmDateImeFixture(modeledIme, "3")
         SetUnobservedDateFixtureText("3")
-        App.DateImeWatch.Expires := A_TickCount - 1
+        App.ImeRecovery.Expires := A_TickCount - 1
         modeledIme.Open := false
         App.Tick()
-        Assert(!App.Visible && !App.DateImeWatch, "expired observation cannot restore a date")
+        Assert(!App.Visible && !App.ImeRecovery, "expired observation cannot restore a date")
 
         Prepare()
         ArmDateImeFixture(modeledIme, "3")
         modeledIme.Known := false
         App.Tick()
-        Assert(!App.Visible && !App.DateImeWatch, "unknown IME state cancels recovery")
+        Assert(!App.Visible && !App.ImeRecovery, "unknown IME state cancels recovery")
     } finally {
         App.Reset()
         App.DateTestUia := useUia
@@ -671,8 +671,8 @@ ArmDateImeFixture(ime, digits) {
     snapshots := App.SnapshotCalls
     for digit in StrSplit(digits)
         App.OnKeyDown(0, 0x30 + Integer(digit), 0)
-    App.PollDateIme()
-    Assert(App.DateImeWatch && App.DateImeWatch.Field && App.DateImeWatch.Digits == digits,
+    App.PollImeRecovery()
+    Assert(App.ImeRecovery && App.ImeRecovery.Field && App.ImeRecovery.Numeric && App.ImeRecovery.Token == digits,
         "only the identity of the composing field is captured " digits)
     Assert(!App.Visible && App.SnapshotCalls = snapshots, "no editor text snapshot while waiting for IME close")
 }
@@ -934,7 +934,7 @@ class TestApplication extends EacApplication {
         this.Note("char=" text " prior=" this.Tracker.Word " mask=" this.InputModifierMask)
         super.OnChar(hook, text)
     }
-    DateImeFocus(context) => this.DateTestUia ? EacUiaFieldProvider.FocusIdentity(context) : super.DateImeFocus(context)
+    ImeRecoveryFocus(context) => this.DateTestUia ? EacUiaFieldProvider.FocusIdentity(context) : super.ImeRecoveryFocus(context)
     Snapshot(&retryTarget := false) {
         this.SnapshotCalls += 1
         result := super.Snapshot(&retryTarget)
