@@ -295,9 +295,13 @@ CheckDateTime() {
         items := DateItems(token, "20261227143508") ; Sunday
         expected := ["2027/01/03(日)", "2026/12/28(月)", "2026/12/29(火)", "2026/12/30(水)",
             "2026/12/31(木)", "2027/01/01(金)", "2027/01/02(土)"][index]
-        Assert(items.Length = 4 && items[1].Word == expected && items[1].ReplaceToken && !items[1].Learned,
+        Assert(items.Length = 5 && items[1].Word == expected && items[1].ReplaceToken && !items[1].Learned,
             "next weekday and ordinary date formats " token)
     }
+    items := DateItems("kin", "20261119120000")
+    for index, expected in ["2026/11/20(金)", "11/20(金)", "2026-11-20", "20261120", "2026年11月20日"]
+        Assert(items[index].Word == expected, "next Friday formats in order " index)
+    Assert(DateItems("wed", "20260908120000")[2].Word == "9/9(水)", "weekday month and day are not zero-padded")
     for aliases in [["sun", "niti", "nichi"], ["mon", "getu", "getsu"], ["tue", "ka"],
         ["wed", "sui"], ["thu", "moku"], ["fri", "kin"], ["sat", "do"]] {
         expected := DateItems(aliases[1], stamp)

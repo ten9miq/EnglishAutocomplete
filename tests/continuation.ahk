@@ -339,13 +339,16 @@ CheckWeekdayAliases(app, bindings) {
     minLength := app.Config.MinLength
     app.Config.MinLength := 3
     try {
-        for token in ["getu", "ka", "do"] {
+        for token in ["getu", "ka", "do", "kin"] {
             PreviewRankedDate(app, token)
             Assert(app.Visible && app.Items[1].DateToken == token, "observed alias produces a date preview " token)
             if StrLen(token) < app.Config.MinLength
-                Assert(app.Items.Length = 4, "dictionary minimum does not hide date candidates " token)
-            expected := "{Backspace " StrLen(token) "}{Text}" app.Items[1].Word
-            app.Action(bindings["tab"])
+                Assert(app.Items.Length = 5, "dictionary minimum does not hide date candidates " token)
+            Assert(app.CandidateCount() = 5 && RegExMatch(app.Items[2].Word, "^[0-9]{1,2}/[0-9]{1,2}\([日月火水木金土]\)$"),
+                "month and day with weekday are visible on the initial page " token)
+            expected := "{Backspace " StrLen(token) "}{Text}" app.Items[2].Word
+            Loop 2
+                app.Action(bindings["tab"])
             DateFixtureKeys := ""
             Assert(app.CanIntercept(bindings["enter"]), "selected weekday date owns Enter " token)
             app.Action(bindings["enter"])

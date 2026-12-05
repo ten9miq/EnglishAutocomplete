@@ -153,8 +153,12 @@ class EacDateTimeSuggestions {
             offset := date.Kind = "Day" ? date.Offset : Mod(date.Day - Integer(FormatTime(now, "WDay")) + 6, 7) + 1
             stamp := DateAdd(now, offset, "Days")
             year := SubStr(stamp, 1, 4), month := SubStr(stamp, 5, 2), day := SubStr(stamp, 7, 2)
-            return [this.SlashDate(stamp) this.WeekdaySuffix(stamp), year "-" month "-" day,
+            weekday := this.WeekdaySuffix(stamp)
+            formats := [this.SlashDate(stamp) weekday, year "-" month "-" day,
                 SubStr(stamp, 1, 8), year "年" Integer(month) "月" Integer(day) "日"]
+            if date.Kind = "Weekday"
+                formats.InsertAt(2, Integer(month) "/" Integer(day) weekday)
+            return formats
         }
         hour := SubStr(now, 9, 2), minute := SubStr(now, 11, 2)
         time := hour ":" minute
