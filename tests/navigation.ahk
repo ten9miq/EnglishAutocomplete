@@ -267,8 +267,57 @@ tabApp.ShowNewCandidate()
 tabApp.Action(tab, "$Tab")
 Assert(tabApp.Visible && !tabApp.Selected && !tabApp.FocusChecks, "old Tab cannot select a newly typed candidate")
 
+for provider in ["Native", "Sakura182", "UIA", "UIA ComboBox"] {
+    for numberKey in ["3", "numpad3"] {
+        numberBinding := tabBindings[numberKey], name := "$" numberBinding.Key
+        tabApp.ReadyProvider(provider)
+        Assert(!numberBinding.Condition.Call(name), "unselected number stays literal in " provider)
+        Assert(tab.Condition.Call("$Tab"), "Tab is accepted before a fast digit in " provider)
+        Assert(!tabBindings["6"].Condition.Call("$6"), "hidden number still stays literal before Tab finishes")
+        tabApp.OnKeyDown(0, numberBinding.Vk, 0), tabApp.OnChar(0, "3")
+        Assert(numberBinding.Condition.Call(name) && tabApp.TabNavigationProof && !(tabApp.FullChecks + tabApp.FocusChecks),
+            "fast digit preserves Tab and needs no editor query in " provider " " numberKey)
+        tabApp.Action(numberBinding, name)
+        Assert(tabApp.QueuedNumber && !tabApp.Committed && tabApp.Tracker.Word == "confi", "fast digit waits for validated selection")
+        tabApp.Action(tab, "$Tab")
+        Assert(tabApp.Committed = 3 && !tabApp.QueuedNumber, "fast digit confirms the requested row in " provider " " numberKey)
+        Assert(numberBinding.Condition.Call(name) && !tabApp.NumberProof, "repeat of confirmed digit never enters the editor")
+        tabApp.Action(numberBinding, name)
+        Assert(!tabBindings["2"].Condition.Call("$2"), "a different number is still ordinary input")
+        tabApp.ReleaseNumber(numberBinding.Vk)
+        Assert(!numberBinding.Condition.Call(name), "fresh digit passes through once the confirmed press is released")
+    }
+}
+
+for revalidationSucceeds in [true, false] {
+    tabApp.ReadyProvider("UIA")
+    numberBinding := tabBindings["3"]
+    Assert(tab.Condition.Call("$Tab"), "Tab is accepted before the live editor check")
+    tabApp.DuringFocus := (*) => PressNumber(tabApp, numberBinding)
+    tabApp.FocusAllowed := revalidationSucceeds
+    tabApp.Action(tab, "$Tab")
+    Assert(tabApp.Committed = (revalidationSucceeds ? 3 : 0) && !tabApp.QueuedNumber,
+        "number arriving during the editor check is consumed according to validation")
+}
+tabApp.ReadyProvider("Native"), tabApp.Action(tab)
+numberBinding := tabBindings["3"]
+Assert(numberBinding.Condition.Call("$3"), "number is captured before keyboard release")
+tabApp.ReleaseNumber(numberBinding.Vk)
+tabApp.Action(numberBinding, "$3")
+Assert(tabApp.Committed = 3 && !tabApp.NumberLatchedVk, "early key-up does not leave the digit latched")
+tabApp.ReadyProvider("UIA"), tabApp.Action(tab)
+Assert(numberBinding.Condition.Call("$3"), "shown number admitted before a focus change")
+tabApp.FocusKey := "other"
+tabApp.Action(numberBinding, "$3")
+Assert(!tabApp.Committed, "captured number cannot confirm into another window")
+
 FileAppend "PASS navigation_checks=" Checks " AHK=" A_AhkVersion "`n", "*"
 ExitApp 0
+
+PressNumber(app, numberBinding) {
+    Assert(numberBinding.Condition.Call("$" numberBinding.Key), "in-range digit is accepted during live revalidation")
+    app.Action(numberBinding, "$" numberBinding.Key)
+}
 
 Assert(condition, description) {
     global Checks
@@ -298,6 +347,7 @@ class NavigationApp extends EacApplication {
         this.Expanded := false
         this.ReleaseEnter()
         this.ReleaseTab()
+        this.NumberProof := false, this.NumberLatchedVk := 0
         this.EnterActionArmed := false, this.Accepting := false
         if this.HasOwnProp("Ime")
             this.Ime.Allowed := true
@@ -402,6 +452,13 @@ class TabNavigationApp extends NavigationApp {
     Snapshot() {
         this.FullChecks += 1
         return super.Snapshot()
+    }
+    Commit() {
+        if this.FocusKey != this.Target.Context.Key || !this.FocusAllowed || !this.Ime.Allowed {
+            this.Reset()
+            return false
+        }
+        return super.Commit()
     }
     CurrentContext() => {Key: this.FocusKey}
     FocusedTarget(field, context) {

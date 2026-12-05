@@ -29,6 +29,7 @@ class EacApplication {
     ImeRecoveryPolling := false
     DateNavigationProof := false
     TabNavigationProof := false
+    TabValidationProof := false
     TabSelected := false
     TabLatched := false
     TabReleaseSerial := 0
@@ -43,6 +44,9 @@ class EacApplication {
     NavigationPending := false
     QueuedNavigation := []
     QueuedAccept := false
+    NumberProof := false
+    QueuedNumber := false
+    NumberLatchedVk := 0
     DeleteLatched := false
     DeleteActionArmed := false
     DeleteReleaseSerial := 0
@@ -98,6 +102,7 @@ class EacApplication {
         HotIf
         this.EnterLatched := false, this.EnterActionArmed := false, this.Accepting := false
         this.TabLatched := false, this.TabNavigationProof := false
+        this.NumberLatchedVk := 0
         this.DeleteLatched := false, this.DeleteActionArmed := false
         this.DeleteArmedItem := false
     }
@@ -178,8 +183,7 @@ class EacApplication {
                     && ((this.Navigating && this.Selected > 0) || (this.NavigationPending && this.QueuedNavigation.Length))
                     && (policy.Enter || policy.ImeStyleKeys))
                 return
-            if this.Navigating && policy.Keys && policy.ImeStyleKeys
-                && RegExMatch(text, "^[1-9]$") && Integer(text) <= this.CandidateCount()
+            if RegExMatch(text, "^[1-9]$") && this.NumberCanSelect(Integer(text))
                 return ; the suppressed number key may notify before its action
         }
         continuing := (this.Visible || this.NavigationPending) && this.Target && !dateCandidate
@@ -253,8 +257,14 @@ class EacApplication {
         proof := this.DateNavigationProof
         if proof && (proof.Used || proof.Binding.Vk != vk)
             this.DateNavigationProof := false
-        if vk != 9
-            this.TabNavigationProof := false
+        digit := vk >= 0x31 && vk <= 0x39 ? vk - 0x30 : vk >= 0x61 && vk <= 0x69 ? vk - 0x60 : 0
+        if digit && !(this.Modifiers() | this.InputModifierMask) && this.NumberCanSelect(digit)
+            return ; preserve the Tab and the observed prefix for the numbered action
+        if vk != 9 {
+            this.TabNavigationProof := false, this.TabValidationProof := false
+            if this.NumberProof
+                this.NumberProof.Cancelled := true
+        }
         if vk = 0x2E && this.DeleteLatched
             return
         bit := this.ModifierBit(vk)
@@ -797,6 +807,8 @@ class EacApplication {
                 finally this.Accepting := false
                 return
             }
+            if this.CommitQueuedNumber()
+                return
             this.Gui.Show(this.Items, this.Selected, anchor, this.CandidateCount())
             if !this.Visible || generation != this.Tracker.Generation || this.Target != snapshot {
                 ; A nested input/confirm/cancel or a newer publication owns the
@@ -826,6 +838,7 @@ class EacApplication {
         this.Visible := false, this.Target := false
         this.NavigationPending := false, this.QueuedNavigation := [], this.QueuedAccept := false
         this.EnterLatched := false, this.EnterActionArmed := false, this.Accepting := false
+        this.NumberProof := false, this.NumberLatchedVk := 0
         this.DeleteLatched := false, this.DeleteActionArmed := false, this.DeleteArmedItem := false
         this.Fault := "実行時エラーで補完を停止しました。トレイから設定を再読込してください。"
         if record && this.Diagnostics
@@ -915,6 +928,8 @@ class EacApplication {
         this.DateNavigationProof := false
         if hotkeyName != "" && this.IsTabNavigation(binding)
             return this.CaptureTab(binding, hotkeyName)
+        if hotkeyName != "" && this.IsPlainNumber(binding)
+            return this.CaptureNumber(binding, hotkeyName)
         date := this.DateCandidate()
         target := this.Target
         if hotkeyName = "" || !this.Visible || this.NavigationPending || this.Sending || this.Accepting
@@ -1130,6 +1145,57 @@ class EacApplication {
     IsTabNavigation(binding) => binding.Vk = 9 && (binding.Modifiers & ~4) = 0
         && (binding.Action = "next" || binding.Action = "previous")
 
+    IsPlainNumber(binding) => binding.Action = "number" && binding.Modifiers = 0
+
+    NumberCanSelect(number) {
+        target := this.Target
+        if !target || !this.Config.Enabled || this.Sending || this.Accepting
+            || !target.Policy.Enabled || !target.Policy.Keys || !target.Policy.ImeStyleKeys
+            || number > this.CandidateCount()
+            return false
+        if this.Visible && this.ShownGeneration = this.Tracker.Generation && this.Navigating && this.Selected > 0
+            return true
+        if this.NavigationPending && this.PendingNavigationValid() && this.QueuedNavigation.Length
+            return true
+        proof := this.TabValidationProof ? this.TabValidationProof : this.TabNavigationProof
+        return proof && A_TickCount - proof.At <= (proof = this.TabValidationProof ? 350 : 50)
+            && this.TabNavigationMatches(proof)
+    }
+
+    CaptureNumber(binding, hotkeyName) {
+        if binding.Vk = this.NumberLatchedVk
+            return true ; consume repeats of the accepted key until release
+        if this.NumberProof && this.NumberProof.Binding.Vk = binding.Vk && !this.NumberProof.Released
+            return true ; the first action for this press is already queued
+        if this.NumberProof && A_TickCount - this.NumberProof.At > 50
+            this.NumberProof := false
+        if this.NumberProof || this.QueuedNumber || !this.NumberCanSelect(binding.Number)
+            return false
+        target := this.Target
+        if !target || !target.HasOwnProp("TabVerifiedAt") || !target.TabVerifiedAt
+            || A_TickCount - target.TabVerifiedAt > EacApplication.TabFocusMaxAge
+            return false
+        proof := {Binding: binding, HotkeyName: hotkeyName, Pending: this.NavigationPending,
+            Generation: this.Tracker.Generation, Target: target, Field: target.Field,
+            Items: this.Items, Item: this.Items[binding.Number], Released: false, Cancelled: false}
+        if !this.NavigationTargetValid(binding, false) || this.NumberProof || this.QueuedNumber || !this.NumberMatches(proof)
+            return false
+        proof.At := A_TickCount
+        this.NumberProof := proof
+        return true
+    }
+
+    NumberMatches(proof) {
+        target := this.Target
+        if !target || proof.Cancelled || proof.Generation != this.Tracker.Generation || !this.NumberCanSelect(proof.Binding.Number)
+            return false
+        if proof.Pending
+            return target.Context.Key = proof.Target.Context.Key && target.Ime.Key = proof.Target.Ime.Key
+                && EacFieldGuard.SameTarget(target.Field, proof.Field)
+        return proof.Target = target && proof.Field = target.Field && proof.Items = this.Items
+            && proof.Item = this.Items[proof.Binding.Number]
+    }
+
     CanDeferTab(binding) {
         return this.NavigationPending && !this.Sending && !this.Accepting
             && this.IsTabNavigation(binding) && this.PendingNavigationValid()
@@ -1163,6 +1229,10 @@ class EacApplication {
     Action(binding, hotkeyName := "", *) {
         if hotkeyName != "" && this.IsTabNavigation(binding) {
             this.HandleCapturedTab(binding, hotkeyName)
+            return
+        }
+        if hotkeyName != "" && this.IsPlainNumber(binding) {
+            this.HandleCapturedNumber(binding, hotkeyName)
             return
         }
         if hotkeyName = ""
@@ -1236,6 +1306,16 @@ class EacApplication {
         if !proof || proof.Binding != binding || proof.HotkeyName != hotkeyName
             return
         this.TabNavigationProof := false
+        this.TabValidationProof := proof
+        try this.ApplyCapturedTab(proof)
+        finally {
+            if this.TabValidationProof = proof
+                this.TabValidationProof := false
+        }
+    }
+
+    ApplyCapturedTab(proof) {
+        binding := proof.Binding
         this.TabLatched := this.TabReleaseSerial = proof.ReleaseSerial
         target := this.Target, selected := this.Selected
         if A_TickCount - proof.At <= 50 && this.TabNavigationMatches(proof) {
@@ -1246,10 +1326,11 @@ class EacApplication {
             }
             if !this.NavigationPending && this.TabNavigationMatches(proof) {
                 target := this.Target, selected := this.Selected
-                if this.CanIntercept(binding) && this.NavigationTargetValid(binding, false)
+                if this.CanIntercept(binding) && this.NavigationTargetValid(binding, false) && this.TabValidationProof = proof
                     && target = this.Target && selected = this.Selected && this.TabNavigationMatches(proof) {
                     this.AdvanceSelection(binding.Action, true)
-                    this.RenderSelection()
+                    if !this.CommitQueuedNumber()
+                        this.RenderSelection()
                     return
                 }
             }
@@ -1259,6 +1340,39 @@ class EacApplication {
         if proof.Target = target && target = this.Target && proof.Generation = this.Tracker.Generation
             && selected = this.Selected
             this.Reset()
+    }
+
+    HandleCapturedNumber(binding, hotkeyName) {
+        previousCritical := A_IsCritical
+        Critical "On"
+        try {
+            proof := this.NumberProof
+            if !proof || proof.Binding != binding || proof.HotkeyName != hotkeyName
+                return
+            this.NumberProof := false
+            if !proof.Released
+                this.NumberLatchedVk := binding.Vk
+        } finally Critical previousCritical
+        if A_TickCount - proof.At > 50 || !this.NumberMatches(proof)
+            return
+        this.QueuedNumber := proof
+        if this.Visible && this.Navigating
+            this.CommitQueuedNumber()
+    }
+
+    CommitQueuedNumber() {
+        proof := this.QueuedNumber
+        if !proof
+            return false
+        this.QueuedNumber := false
+        if !this.Visible || !this.Navigating || !this.NumberMatches(proof)
+            return false
+        this.Selected := proof.Binding.Number
+        this.AcceptScopeKey := this.Target.Context.Key
+        this.Accepting := true
+        try this.Commit()
+        finally this.Accepting := false
+        return true
     }
 
     QueueTab(binding) {
@@ -1272,6 +1386,12 @@ class EacApplication {
         this.DateNavigationProof := false
         if !preservePendingTab || !this.TabNavigationProof || !this.TabNavigationProof.Pending
             this.TabNavigationProof := false
+        if !preservePendingTab {
+            this.TabValidationProof := false
+            if this.NumberProof
+                this.NumberProof.Cancelled := true
+            this.QueuedNumber := false
+        }
         this.TabSelected := false
         this.Selected := 0, this.Navigating := false, this.Expanded := false
     }
@@ -1358,6 +1478,15 @@ class EacApplication {
         this.TabLatched := false
     }
 
+    WatchNumberRelease(vk, *) => vk = this.NumberLatchedVk || this.NumberProof && this.NumberProof.Binding.Vk = vk
+
+    ReleaseNumber(vk, *) {
+        if vk = this.NumberLatchedVk
+            this.NumberLatchedVk := 0
+        if this.NumberProof && this.NumberProof.Binding.Vk = vk
+            this.NumberProof.Released := true
+    }
+
     RenderSelection() {
         if this.Selected >= this.Config.InitialCandidates
             this.Expanded := true
@@ -1422,8 +1551,8 @@ class EacApplication {
         finalIme := this.Ime.GetState(snapshot.Context)
         if !current || current.Key != snapshot.Context.Key || !finalIme.Allowed
             || finalIme.Key != snapshot.Ime.Key || generation != this.Tracker.Generation || !this.Visible
-            || ((dateEdit || appended) && (this.Target != target || this.ShownGeneration != generation
-                || this.Selected < 1 || this.Selected > this.Items.Length || this.Items[this.Selected] != item)) {
+            || this.Target != target || this.ShownGeneration != generation
+            || this.Selected < 1 || this.Selected > this.Items.Length || this.Items[this.Selected] != item {
             this.Reset()
             return false
         }
@@ -1464,6 +1593,14 @@ class EacApplication {
             Hotkey "$" binding.Key, ObjBindMethod(this, "Action", binding)
             HotIf
             this.KeyBindings.Push(binding)
+            if this.IsPlainNumber(binding) {
+                release := "~*" binding.Key " up"
+                condition := ObjBindMethod(this, "WatchNumberRelease", binding.Vk)
+                HotIf condition
+                Hotkey release, ObjBindMethod(this, "ReleaseNumber", binding.Vk)
+                HotIf
+                this.ReleaseBindings.Push({Key: release, Condition: condition})
+            }
         }
         ; Key-up must not depend on InputHook: suppressed hotkey events can
         ; bypass its notifications. The passive fallback observes ordinary key

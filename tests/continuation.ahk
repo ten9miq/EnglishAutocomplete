@@ -142,6 +142,25 @@ Assert(App.Visible && !App.Selected && !App.QueuedNavigation.Length, "older Tab 
 App.Begin(), App.OnChar(0, "x"), App.LastInputAt -= 351
 Assert(!tab.Condition.Call("$Tab"), "expired pending Tab passes through")
 
+numberBinding := bindings["3"]
+for outcome in ["refresh succeeds", "editor read fails", "row disappears"] {
+    App.Begin(), App.OnChar(0, "x"), App.Before := App.Tracker.Word
+    Assert(!numberBinding.Condition.Call("$3"), "a pending refresh alone cannot claim a digit")
+    Assert(tab.Condition.Call("$Tab"), "Tab owns the pending selection")
+    App.Action(tab, "$Tab")
+    App.OnKeyDown(0, numberBinding.Vk, 0), App.OnChar(0, "3")
+    Assert(numberBinding.Condition.Call("$3"), "number after pending Tab is captured")
+    App.Action(numberBinding, "$3")
+    Assert(App.QueuedNumber && !App.Commits && App.Tracker.Word == "confix", "number awaits a fresh preview without altering the prefix")
+    if outcome = "editor read fails"
+        App.Readable := false
+    if outcome = "row disappears"
+        App.Engine.Limit := 1
+    App.Refresh()
+    Assert(App.Commits = (outcome = "refresh succeeds" ? 1 : 0) && !App.QueuedNumber,
+        "deferred number only commits a row on the valid refreshed list: " outcome)
+}
+
 ; A stale browser selection must not discard the first observed letters.
 ; No candidate or navigation is available until a fully valid read succeeds.
 App.Begin(), App.Reset(), App.Readable := false, App.ReadFailure := "TextChanged"
@@ -349,6 +368,7 @@ CheckDateRanking(app, user, bindings) {
         }
         CheckWeekdayAliases(app, bindings)
         CheckWeekdayRanking(app, user, bindings)
+        CheckFastNumberedDate(app, bindings)
         CheckAppendedWord(app, bindings)
         CheckAppendedUia(app, bindings)
     } finally {
@@ -356,6 +376,19 @@ CheckDateRanking(app, user, bindings) {
         app.DeleteProp("Commit")
         app.NativeField := false
     }
+}
+
+CheckFastNumberedDate(app, bindings) {
+    global DateFixtureKeys
+    tab := bindings["tab"], numberBinding := bindings["2"]
+    PreviewRankedDate(app, "11/18", false)
+    expected := "{Backspace 5}{Text}" app.Items[2].Word
+    DateFixtureKeys := ""
+    Assert(tab.Condition.Call("$Tab") && numberBinding.Condition.Call("$2"), "typed date owns the digit immediately after Tab")
+    app.Action(numberBinding, "$2")
+    Assert(DateFixtureKeys == "" && app.QueuedNumber, "date number waits for Tab validation")
+    app.Action(tab, "$Tab")
+    Assert(DateFixtureKeys == expected && !app.QueuedNumber, "numbered date uses the same validated replacement as Enter")
 }
 
 CheckWeekdayAliases(app, bindings) {
@@ -566,6 +599,8 @@ class ContinuationApp extends EacApplication {
         this.Ime.Allowed := true
         this.Policy := {Enabled: true, Keys: true, ImeStyleKeys: true, Tab: false, Enter: false, Learning: false}
         this.Reset(), this.ReleaseEnter(), this.ReleaseTab()
+        this.NumberProof := false, this.NumberLatchedVk := 0
+        this.Engine.Limit := 9
         this.EnterActionArmed := false, this.Commits := 0, this.LastCommit := ""
         this.Tracker.Feed("confi", this.ContextKey), this.Before := "confi", this.After := ""
         this.LearningTracker.Reset(), this.LearningTracker.Feed("confi", this.ContextKey)
@@ -617,9 +652,10 @@ class ContinuationIme {
     GetState(context) => {Allowed: this.Allowed, Key: "ime", Reason: this.Allowed ? "IMEClosed" : "NativeIMEPriority"}
 }
 class ContinuationEngine {
+    Limit := 9
     Search(prefix) {
         items := []
-        loop 9
+        loop this.Limit
             items.Push({Norm: prefix A_Index, Word: prefix A_Index, Learned: false})
         return items
     }
