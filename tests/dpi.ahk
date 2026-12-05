@@ -60,14 +60,21 @@ try {
             Assert(lx >= 0 && ly >= 0 && lx + lw <= width && ly + lh <= height, "actual child bounds fit popup")
             actualFont := DllCall("SendMessageW", "Ptr", label.Hwnd, "UInt", 0x31, "Ptr", 0, "Ptr", 0, "Ptr")
             Assert(actualFont = (index = 3 ? Popup.BoldFont : Popup.NormalFont), "native STATIC uses measured font")
-            Assert(WinGetStyle("ahk_id " label.Hwnd) & 0x4000, "long translation uses end ellipsis")
+            if index <= layout.Rows {
+                description := Popup.Descriptions[index]
+                ControlGetPos &tx, &ty, &tw, &th, description.Hwnd
+                Assert(tx > lx + lw && tx + tw <= width && ty = ly && th = lh, "description follows word on same row")
+                Assert(WinGetStyle("ahk_id " description.Hwnd) & 0x4000, "long description uses end ellipsis")
+                Assert(TextColor(Popup.Window, description) = 0x666666 && TextColor(Popup.Window, label) = 0x202020,
+                    "native controls paint gray descriptions and dark words on both row backgrounds")
+            }
         }
         Record("MONITOR index=" A_Index " dpi=" layout.Dpi " rect=" x "," y "," width "," height)
         Items[3].Learned := true
         Popup.Show(Items, 3, point, 5)
         Assert(Popup.DeleteControl.Visible && Popup.DeleteItem = Items[3], "selected learned row owns delete cross")
         ControlGetPos &dx, &dy, &dw, &dh, Popup.DeleteControl.Hwnd
-        ControlGetPos &lx, &ly, &lw, &lh, Popup.Labels[3].Hwnd
+        ControlGetPos &lx, &ly, &lw, &lh, Popup.Descriptions[3].Hwnd
         Assert(dx >= lx + lw && dx + dw <= Popup.LastLayout.Width && dy = ly && dh = lh,
             "delete cross fits selected row without covering candidate text")
         Assert(WinExist("A") != Popup.Window.Hwnd, "delete affordance keeps popup NoActivate")
@@ -178,11 +185,12 @@ TestUnchangedPopup() {
             "selection and row count invalidate the frame")
         items[1].Word := "new text"
         popup.Show(items, 2, anchor, 1)
-        Assert(popup.Window.Shows = 4 && popup.Labels[1].Text = "new text    translation", "in-place text change redraws")
+        Assert(popup.Window.Shows = 4 && popup.Labels[1].Text = "new text" && popup.Descriptions[1].Text = "translation"
+            && popup.Descriptions[1].Visible, "in-place text change redraws separate labels")
         config.ShowTranslation := false, config.FontSize := 12, config.OffsetX := 14
         anchor.Bottom += 20
         popup.Show(items, 2, anchor, 1)
-        Assert(popup.Window.Shows = 5 && popup.FontSize = 12 && popup.Labels[1].Text = "new text"
+        Assert(popup.Window.Shows = 5 && popup.FontSize = 12 && popup.Labels[1].Text = "new text" && !popup.Descriptions[1].Visible
             && popup.LastLayout.Y > anchor.Bottom && DpiFixture.Probes = 1, "font, translation, offset and caret changes redraw")
 
         DpiFixture.WorkBottom := 450
@@ -265,6 +273,13 @@ Assert(condition, description) {
     Checks += 1
     if !condition
         throw Error(description)
+}
+TextColor(window, control) {
+    dc := DllCall("GetDC", "Ptr", control.Hwnd, "Ptr")
+    try {
+        DllCall "SendMessageW", "Ptr", window.Hwnd, "UInt", 0x0138, "Ptr", dc, "Ptr", control.Hwnd, "Ptr"
+        return DllCall("GetTextColor", "Ptr", dc, "UInt")
+    } finally DllCall "ReleaseDC", "Ptr", control.Hwnd, "Ptr", dc
 }
 Record(message) => FileAppend(message "`n", "*", "UTF-8")
 Fail(e, *) {

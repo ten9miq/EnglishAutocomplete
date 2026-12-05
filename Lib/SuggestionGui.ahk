@@ -10,13 +10,14 @@ class EacSuggestionGui {
             this.Window.BackColor := "BFC4CC"
             this.Window.MarginX := 0, this.Window.MarginY := 0
             this.Panel := this.Window.AddText("x1 y1 w1 h1 BackgroundFFFFFF", "")
-            this.Rows := [], this.Numbers := [], this.Labels := []
+            this.Rows := [], this.Numbers := [], this.Labels := [], this.Descriptions := []
             loop config.MaxCandidates
                 this.Rows.Push(this.Window.AddText("x0 y0 w1 h1 BackgroundFFFFFF", ""))
             ; NOPREFIX | LEFTNOWORDWRAP | ENDELLIPSIS | CENTERIMAGE.
             loop config.MaxCandidates {
                 this.Numbers.Push(this.Window.AddText("x0 y0 w1 h1 +0x428C c777777", ""))
                 this.Labels.Push(this.Window.AddText("x0 y0 w1 h1 +0x428C", ""))
+                this.Descriptions.Push(this.Window.AddText("x0 y0 w1 h1 +0x428C c666666", ""))
             }
             this.DeleteControl := this.Window.AddText("x0 y0 w1 h1 +0x4201 c777777 BackgroundE5F1FB", "×")
             this.DeleteControl.Visible := false
@@ -54,9 +55,8 @@ class EacSuggestionGui {
                 item := items[A_Index]
                 word := EacSuggestionGui.SingleLine(item.Word)
                 translation := this.Config.ShowTranslation ? EacSuggestionGui.SingleLine(SubStr(item.Translation, 1, 512)) : ""
-                body := word (translation != "" ? "    " translation : "")
-                texts.Push(body)
-                style .= "|" StrLen(body) ":" body
+                texts.Push({Word: word, Description: translation})
+                style .= "|" StrLen(word) ":" word StrLen(translation) ":" translation
             }
             bottom := anchor.HasOwnProp("Bottom") ? anchor.Bottom : anchor.Y
             top := anchor.HasOwnProp("Top") ? Min(anchor.Top, bottom) : bottom
@@ -78,28 +78,41 @@ class EacSuggestionGui {
             stamp := layout.Width ":" layout.RowHeight ":" layout.Rows ":" layout.First ":" style
             if changed || !(stamp == this.Rendered) {
                 this.Panel.Move(1, 1, Max(1, layout.Width - 2), Max(1, layout.Height - 2))
+                textLeft := layout.MarginX + layout.NumberWidth
+                textWidth := Max(1, layout.Width - textLeft - layout.MarginX - layout.DeleteWidth)
                 for index, label in this.Labels {
                     row := this.Rows[index], number := this.Numbers[index]
+                    description := this.Descriptions[index]
                     row.Visible := number.Visible := index <= layout.Rows
                     label.Visible := index <= layout.Rows
-                    if index > layout.Rows
+                    if index > layout.Rows {
+                        description.Visible := false
                         continue
+                    }
                     itemIndex := layout.First + index - 1
+                    text := texts[itemIndex]
                     top := layout.MarginY + (index - 1) * layout.RowHeight
                     row.Move(1, top, Max(1, layout.Width - 2), layout.RowHeight)
                     number.Move(layout.MarginX, top, layout.NumberWidth, layout.RowHeight)
-                    label.Move(layout.MarginX + layout.NumberWidth, top,
-                        Max(1, layout.Width - 2 * layout.MarginX - layout.NumberWidth - layout.DeleteWidth), layout.RowHeight)
+                    labelWidth := Min(textWidth, extent.WordWidths[itemIndex])
+                    label.Move(textLeft, top, labelWidth, layout.RowHeight)
                     background := itemIndex = selected ? "BackgroundE5F1FB" : "BackgroundFFFFFF"
                     row.Opt(background)
                     number.Opt(background (itemIndex = selected ? " c005A9E" : " c777777"))
                     label.Opt(background " c202020")
                     number.Text := itemIndex
-                    label.Text := texts[itemIndex]
+                    label.Text := text.Word
                     DllCall "SendMessageW", "Ptr", number.Hwnd, "UInt", 0x30,
                         "Ptr", this.NormalFont, "Ptr", true
                     DllCall "SendMessageW", "Ptr", label.Hwnd, "UInt", 0x30,
                         "Ptr", itemIndex = selected ? this.BoldFont : this.NormalFont, "Ptr", true
+                    descriptionLeft := labelWidth + extent.Gap
+                    description.Visible := text.Description != "" && descriptionLeft < textWidth
+                    if description.Visible {
+                        description.Move(textLeft + descriptionLeft, top, textWidth - descriptionLeft, layout.RowHeight)
+                        description.Opt(background)
+                        description.Text := text.Description
+                    }
                 }
                 this.Rendered := stamp
             }
@@ -144,14 +157,23 @@ class EacSuggestionGui {
         dc := DllCall("GetDC", "Ptr", this.Window.Hwnd, "Ptr")
         if !dc
             throw Error("Candidate measurement unavailable")
-        width := 0, height := 0
+        width := 0, height := 0, wordWidths := []
         try {
-            for body in texts {
-                extent := EacSuggestionGui.Measure(dc, this.NormalFont, body)
-                width := Max(width, extent.Width), height := Max(height, extent.Height)
+            gap := EacSuggestionGui.Measure(dc, this.NormalFont, "    ").Width
+            for text in texts {
+                word := EacSuggestionGui.Measure(dc, this.NormalFont, text.Word)
+                wordWidths.Push(Max(1, word.Width + 1))
+                rowWidth := wordWidths[-1]
+                height := Max(height, word.Height)
+                if text.Description != "" {
+                    description := EacSuggestionGui.Measure(dc, this.NormalFont, text.Description)
+                    rowWidth += gap + description.Width
+                    height := Max(height, description.Height)
+                }
+                width := Max(width, rowWidth)
             }
         } finally DllCall "ReleaseDC", "Ptr", this.Window.Hwnd, "Ptr", dc
-        return {Width: width, Height: height}
+        return {Width: width, Height: height, WordWidths: wordWidths, Gap: gap}
     }
 
     SetFonts(dpi, appearance := unset) {
@@ -172,6 +194,8 @@ class EacSuggestionGui {
             DllCall "SendMessageW", "Ptr", label.Hwnd, "UInt", 0x30, "Ptr", normal, "Ptr", false
         for label in this.Numbers
             DllCall "SendMessageW", "Ptr", label.Hwnd, "UInt", 0x30, "Ptr", normal, "Ptr", false
+        for description in this.Descriptions
+            DllCall "SendMessageW", "Ptr", description.Hwnd, "UInt", 0x30, "Ptr", normal, "Ptr", false
         DllCall "SendMessageW", "Ptr", this.DeleteControl.Hwnd, "UInt", 0x30, "Ptr", normal, "Ptr", false
         for handle in [this.NormalFont, this.BoldFont]
             if handle
