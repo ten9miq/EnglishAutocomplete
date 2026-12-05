@@ -324,6 +324,7 @@ CheckDateRanking(app, user, bindings) {
             PreviewRankedDate(app, text)
             Assert(!app.Visible || !app.DateCandidate(), "unsafe or invalid labeled date does not show a date " text)
         }
+        CheckWeekdayAliases(app, bindings)
         CheckAppendedWord(app, bindings)
         CheckAppendedUia(app, bindings)
     } finally {
@@ -331,6 +332,29 @@ CheckDateRanking(app, user, bindings) {
         app.DeleteProp("Commit")
         app.NativeField := false
     }
+}
+
+CheckWeekdayAliases(app, bindings) {
+    global DateFixtureKeys
+    minLength := app.Config.MinLength
+    app.Config.MinLength := 3
+    try {
+        for token in ["getu", "ka", "do"] {
+            PreviewRankedDate(app, token)
+            Assert(app.Visible && app.Items[1].DateToken == token, "observed alias produces a date preview " token)
+            if StrLen(token) < app.Config.MinLength
+                Assert(app.Items.Length = 4, "dictionary minimum does not hide date candidates " token)
+            expected := "{Backspace " StrLen(token) "}{Text}" app.Items[1].Word
+            app.Action(bindings["tab"])
+            DateFixtureKeys := ""
+            Assert(app.CanIntercept(bindings["enter"]), "selected weekday date owns Enter " token)
+            app.Action(bindings["enter"])
+            Assert(DateFixtureKeys == expected, "weekday commit replaces the observed token " token)
+        }
+        PreviewRankedDate(app, "do")
+        app.OnChar(0, "g"), app.Before := "dog", app.Refresh()
+        Assert(app.Visible && !app.DateCandidate(), "typing beyond a weekday alias returns to word candidates")
+    } finally app.Config.MinLength := minLength
 }
 
 CheckAppendedWord(app, bindings) {

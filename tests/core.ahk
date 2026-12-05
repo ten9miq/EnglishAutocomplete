@@ -291,6 +291,33 @@ CheckDateTime() {
         Assert(DateItems(token, "20261231235959")[1].Word == "2027/01/01(金)", "tomorrow across year " token)
     for token in ["yes", "yesterday"]
         Assert(DateItems(token, "20240301000001")[1].Word == "2024/02/29(木)", "yesterday across leap month " token)
+    for index, token in ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] {
+        items := DateItems(token, "20261227143508") ; Sunday
+        expected := ["2027/01/03(日)", "2026/12/28(月)", "2026/12/29(火)", "2026/12/30(水)",
+            "2026/12/31(木)", "2027/01/01(金)", "2027/01/02(土)"][index]
+        Assert(items.Length = 4 && items[1].Word == expected && items[1].ReplaceToken && !items[1].Learned,
+            "next weekday and ordinary date formats " token)
+    }
+    for aliases in [["sun", "niti", "nichi"], ["mon", "getu", "getsu"], ["tue", "ka"],
+        ["wed", "sui"], ["thu", "moku"], ["fri", "kin"], ["sat", "do"]] {
+        expected := DateItems(aliases[1], stamp)
+        for index, token in aliases {
+            if index = 1
+                continue
+            items := DateItems(token, stamp)
+            Assert(items.Length = expected.Length, "weekday alias format count " token)
+            for formatIndex, item in items
+                Assert(item.Word == expected[formatIndex].Word && item.DateToken == token && item.ReplaceToken,
+                    "weekday alias date and replacement " token)
+        }
+    }
+    words := Engine.Search("do")
+    dates := DateItems("do", stamp, words, 5)
+    Assert(words.Length && dates.Length = 5 && dates[5] = words[1], "short weekday alias keeps the first dictionary candidate")
+    Assert(DateItems("mon", "20261228235959")[1].Word == "2027/01/04(月)", "same weekday means seven days later")
+    Assert(DateItems("thu", "20240227235959")[1].Word == "2024/02/29(木)", "next weekday across leap day")
+    for token in ["Mon", "Getu", "monday", "dog", "kata"]
+        Assert(!DateItems(token, stamp).Length, "weekday aliases require exact lowercase " token)
     for entry in [["1", "2026/11/01(日)"], ["10", "2026/11/10(火)"], ["29", "2026/11/29(日)"],
         ["/29", "2026/11/29(日)"], ["10/5", "2026/10/05(月)"], ["2026-1-5", "2026-1-5(月)", false],
         ["2024/2/29", "2024/2/29(木)", false], ["20261129", "20261129(日)", false]] {

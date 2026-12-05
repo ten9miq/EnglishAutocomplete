@@ -1,6 +1,15 @@
 #Requires AutoHotkey v2.0+
 
 class EacDateTimeSuggestions {
+    static Weekdays := Map(
+        "sun", 1, "niti", 1, "nichi", 1,
+        "mon", 2, "getu", 2, "getsu", 2,
+        "tue", 3, "ka", 3,
+        "wed", 4, "sui", 4,
+        "thu", 5, "moku", 5,
+        "fri", 6, "kin", 6,
+        "sat", 7, "do", 7)
+
     static Describe(token) {
         if token != "" && token == StrLower(token) {
             switch token {
@@ -11,6 +20,8 @@ class EacDateTimeSuggestions {
                 case ";t": return {Kind: "Time"}
                 case ";dt": return {Kind: "DateTime"}
             }
+            if this.Weekdays.Has(token)
+                return {Kind: "Weekday", Day: this.Weekdays[token]}
         }
         if RegExMatch(token, "^/([0-9]{1,2})\z", &date)
             return {Kind: "Typed", Year: 0, Month: 0, Day: Integer(date[1]), Short: true, DayOnly: true}
@@ -138,8 +149,9 @@ class EacDateTimeSuggestions {
             stamp := this.TypedStamp(date, now)
             return stamp = "" ? [] : [token this.WeekdaySuffix(stamp)]
         }
-        if date.Kind = "Day" {
-            stamp := DateAdd(now, date.Offset, "Days")
+        if date.Kind = "Day" || date.Kind = "Weekday" {
+            offset := date.Kind = "Day" ? date.Offset : Mod(date.Day - Integer(FormatTime(now, "WDay")) + 6, 7) + 1
+            stamp := DateAdd(now, offset, "Days")
             year := SubStr(stamp, 1, 4), month := SubStr(stamp, 5, 2), day := SubStr(stamp, 7, 2)
             return [this.SlashDate(stamp) this.WeekdaySuffix(stamp), year "-" month "-" day,
                 SubStr(stamp, 1, 8), year "年" Integer(month) "月" Integer(day) "日"]
