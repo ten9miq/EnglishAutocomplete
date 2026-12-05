@@ -1,6 +1,7 @@
 #Requires AutoHotkey v2.0+
 
 class EacApplication {
+    static TabFocusMaxAge := 650
     Visible := false
     Sending := false
     Selected := 0
@@ -27,8 +28,10 @@ class EacApplication {
     ImeRecovery := false
     ImeRecoveryPolling := false
     DateNavigationProof := false
-    SelectedTabProof := false
+    TabNavigationProof := false
     TabSelected := false
+    TabLatched := false
+    TabReleaseSerial := 0
     Accepting := false
     AcceptScopeKey := ""
     EnterLatched := false
@@ -94,6 +97,7 @@ class EacApplication {
         }
         HotIf
         this.EnterLatched := false, this.EnterActionArmed := false, this.Accepting := false
+        this.TabLatched := false, this.TabNavigationProof := false
         this.DeleteLatched := false, this.DeleteActionArmed := false
         this.DeleteArmedItem := false
     }
@@ -250,7 +254,7 @@ class EacApplication {
         if proof && (proof.Used || proof.Binding.Vk != vk)
             this.DateNavigationProof := false
         if vk != 9
-            this.SelectedTabProof := false
+            this.TabNavigationProof := false
         if vk = 0x2E && this.DeleteLatched
             return
         bit := this.ModifierBit(vk)
@@ -582,6 +586,7 @@ class EacApplication {
                 return
             }
             if !EacFieldGuard.StillFocused(target.Field, context) {
+                target.TabVerifiedAt := 0
                 if target.Field.HasOwnProp("FocusVerifiedAt")
                     target.Field.FocusVerifiedAt := 0
                 if EacUia.LastHresult != -2146233083
@@ -590,6 +595,7 @@ class EacApplication {
             }
             if !this.Visible || target != this.Target || this.ShownGeneration != this.Tracker.Generation
                 return
+            target.TabVerifiedAt := A_TickCount
             if target.HasOwnProp("AnchorDisplayRevision") {
                 bounds := EacDpi.WindowBounds(context.Hwnd)
                 if target.AnchorDisplayRevision != EacDpi.DisplayRevision
@@ -658,6 +664,7 @@ class EacApplication {
                 else this.Reset()
                 return
             }
+            snapshot.TabVerifiedAt := A_TickCount
             this.TextRetryAt := 0
             if this.TextRetryTarget {
                 if this.TextRetryTarget.Context.Key != snapshot.Context.Key
@@ -745,7 +752,7 @@ class EacApplication {
                 this.Items := items
                 if !items.Length && fullyObservedDate && date && !wordPrefix
                     this.NoDateCandidate := {Generation: generation, Month: date.HasOwnProp("Short") ? SubStr(now, 1, 6) : ""}
-                this.ClearSelection()
+                this.ClearSelection(this.NavigationPending)
             }
             if !this.Items.Length {
                 this.Hide()
@@ -906,30 +913,14 @@ class EacApplication {
 
     HotkeyCondition(binding, hotkeyName := "") {
         this.DateNavigationProof := false
+        if hotkeyName != "" && this.IsTabNavigation(binding)
+            return this.CaptureTab(binding, hotkeyName)
         date := this.DateCandidate()
         target := this.Target
-        if this.SelectedTabProof && this.SelectedTabProof.Binding = binding
-            this.SelectedTabProof := false
-        if hotkeyName != "" && this.TabSelected && this.Visible && this.Navigating
-            && !this.NavigationPending && !this.Sending && !this.Accepting
-            && this.ShownGeneration = this.Tracker.Generation && target
-            && !target.HasOwnProp("AppendedWord")
-            && target.Field.HasOwnProp("FocusVerifiedAt") && !target.Field.VirtualFocusCandidate
-            && !(date && date.TypedDate) && this.IsTabNavigation(binding) && this.BindingPermitted(binding) {
-            proof := {Binding: binding, HotkeyName: hotkeyName, Generation: this.Tracker.Generation,
-                Target: target, Field: target.Field, Items: this.Items, Selected: this.Selected, At: 0}
-            focusAt := target.Field.FocusVerifiedAt
-            recent := focusAt && A_TickCount - focusAt <= EacUiaFieldProvider.NavigationFocusMaxAge
-            if !this.NavigationTargetValid(binding, !recent) || !this.SelectedTabMatches(proof)
-                return false
-            proof.At := A_TickCount
-            this.SelectedTabProof := proof
-            return true
-        }
         if hotkeyName = "" || !this.Visible || this.NavigationPending || this.Sending || this.Accepting
             || !date || !date.TypedDate || !target || !target.Field.HasOwnProp("Identity")
             || !(binding.Action = "next" || binding.Action = "previous")
-            || !(binding.Vk = 9 || binding.Vk = 0x26 || binding.Vk = 0x28)
+            || !(binding.Vk = 0x26 || binding.Vk = 0x28)
             || (binding.Modifiers & ~4) || this.Modifiers() != binding.Modifiers
             return this.CanIntercept(binding)
 
@@ -947,12 +938,46 @@ class EacApplication {
         return allowed
     }
 
-    SelectedTabMatches(proof) => this.TabSelected && this.Visible && this.Navigating
-        && !this.NavigationPending && !this.Sending && !this.Accepting
-        && proof.Generation = this.Tracker.Generation && proof.Generation = this.ShownGeneration
-        && proof.Target = this.Target && proof.Field = this.Target.Field
-        && proof.Items = this.Items && proof.Selected = this.Selected
-        && this.BindingPermitted(proof.Binding)
+    CaptureTab(binding, hotkeyName) {
+        this.TabNavigationProof := false
+        target := this.Target
+        if !target || !target.HasOwnProp("TabVerifiedAt") || !target.TabVerifiedAt
+            || A_TickCount - target.TabVerifiedAt > EacApplication.TabFocusMaxAge {
+            this.LastTabDecision := 2
+            return this.TabLatched
+        }
+        ; Native focus and IME still gate a new press. Editor reads and UIA
+        ; can wait for the action after Windows has released the key hook.
+        proof := {Binding: binding, HotkeyName: hotkeyName, Pending: this.NavigationPending,
+            Generation: this.Tracker.Generation, Target: target, Field: target.Field,
+            Items: this.Items, Selected: this.Selected, ReleaseSerial: this.TabReleaseSerial}
+        if !this.TabNavigationMatches(proof) {
+            this.LastTabDecision := 3
+            return this.TabLatched
+        }
+        if !this.NavigationTargetValid(binding, false) || !this.TabNavigationMatches(proof)
+            return this.TabLatched
+        proof.At := A_TickCount
+        this.TabNavigationProof := proof
+        return true
+    }
+
+    TabNavigationMatches(proof) {
+        target := this.Target
+        if !target || !this.Items.Length || this.Sending || this.Accepting
+            || proof.Generation != this.Tracker.Generation || !this.BindingPermitted(proof.Binding)
+            return false
+        if this.NavigationPending
+            return proof.Pending && proof.Target = target && proof.Field = target.Field
+                && this.PendingNavigationValid()
+        if !this.Visible || proof.Generation != this.ShownGeneration
+            return false
+        if proof.Pending ; the refresh can publish the same input before the action runs
+            return target.Context.Key = proof.Target.Context.Key && target.Ime.Key = proof.Target.Ime.Key
+                && EacFieldGuard.SameTarget(target.Field, proof.Field)
+        return proof.Target = target && proof.Field = target.Field && proof.Items = this.Items
+            && proof.Selected = this.Selected
+    }
 
     DateNavigationMatches(proof, binding, hotkeyName) {
         return proof.Binding = binding && proof.HotkeyName == hotkeyName
@@ -1107,11 +1132,12 @@ class EacApplication {
 
     CanDeferTab(binding) {
         return this.NavigationPending && !this.Sending && !this.Accepting
-            && this.IsTabNavigation(binding)
-            && A_TickCount - this.LastInputAt <= 350 && this.Items.Length
-            && !this.Tracker.Blocked && EacSuggestionEngine.ValidPrefix(this.Tracker.Word)
+            && this.IsTabNavigation(binding) && this.PendingNavigationValid()
             && this.BindingPermitted(binding) && this.NavigationTargetValid(binding)
     }
+
+    PendingNavigationValid() => A_TickCount - this.LastInputAt <= 350 && this.Items.Length
+        && !this.Tracker.Blocked && EacSuggestionEngine.ValidPrefix(this.Tracker.Word)
 
     CanDeferEnter(binding) {
         return this.NavigationPending && this.QueuedNavigation.Length && !this.Sending && !this.Accepting
@@ -1135,28 +1161,14 @@ class EacApplication {
     }
 
     Action(binding, hotkeyName := "", *) {
-        selectedTab := this.SelectedTabProof
-        if selectedTab && selectedTab.Binding = binding && selectedTab.HotkeyName == hotkeyName {
-            this.SelectedTabProof := false
-            ; The accepted Tab belongs to the popup. Validate the current UIA
-            ; field outside HotIf, and never resend a failed selection key.
-            if A_TickCount - selectedTab.At <= 50 && this.SelectedTabMatches(selectedTab)
-                && this.NavigationTargetValid(binding) && this.NavigationTargetValid(binding, false)
-                && this.SelectedTabMatches(selectedTab) {
-                this.AdvanceSelection(binding.Action, true)
-                this.RenderSelection()
-            } else if selectedTab.Target = this.Target && selectedTab.Generation = this.Tracker.Generation
-                && selectedTab.Selected = this.Selected
-                this.Reset()
+        if hotkeyName != "" && this.IsTabNavigation(binding) {
+            this.HandleCapturedTab(binding, hotkeyName)
             return
         }
         if hotkeyName = ""
             this.DateNavigationProof := false
         if this.CanDeferTab(binding) {
-            this.LastTabDecision := 8
-            if this.QueuedNavigation.Length < 32
-                this.QueuedNavigation.Push(binding.Action)
-            SetTimer this.RefreshCallback, -1
+            this.QueueTab(binding)
             return
         }
         if binding.Vk = 13 && binding.Modifiers = 0 && this.CanDeferEnter(binding) {
@@ -1219,9 +1231,47 @@ class EacApplication {
         finally this.Accepting := false
     }
 
-    ClearSelection() {
+    HandleCapturedTab(binding, hotkeyName) {
+        proof := this.TabNavigationProof
+        if !proof || proof.Binding != binding || proof.HotkeyName != hotkeyName
+            return
+        this.TabNavigationProof := false
+        this.TabLatched := this.TabReleaseSerial = proof.ReleaseSerial
+        target := this.Target, selected := this.Selected
+        if A_TickCount - proof.At <= 50 && this.TabNavigationMatches(proof) {
+            if this.NavigationPending && this.NavigationTargetValid(binding, false)
+                && this.NavigationPending && this.TabNavigationMatches(proof) {
+                this.QueueTab(binding) ; Refresh validates the new snapshot before selection.
+                return
+            }
+            if !this.NavigationPending && this.TabNavigationMatches(proof) {
+                target := this.Target, selected := this.Selected
+                if this.CanIntercept(binding) && this.NavigationTargetValid(binding, false)
+                    && target = this.Target && selected = this.Selected && this.TabNavigationMatches(proof) {
+                    this.AdvanceSelection(binding.Action, true)
+                    this.RenderSelection()
+                    return
+                }
+            }
+        }
+        ; A captured press belongs to this popup even if the read fails. It
+        ; must never be injected into the editor or a newly focused window.
+        if proof.Target = target && target = this.Target && proof.Generation = this.Tracker.Generation
+            && selected = this.Selected
+            this.Reset()
+    }
+
+    QueueTab(binding) {
+        this.LastTabDecision := 8
+        if this.QueuedNavigation.Length < 32
+            this.QueuedNavigation.Push(binding.Action)
+        SetTimer this.RefreshCallback, -1
+    }
+
+    ClearSelection(preservePendingTab := false) {
         this.DateNavigationProof := false
-        this.SelectedTabProof := false
+        if !preservePendingTab || !this.TabNavigationProof || !this.TabNavigationProof.Pending
+            this.TabNavigationProof := false
         this.TabSelected := false
         this.Selected := 0, this.Navigating := false, this.Expanded := false
     }
@@ -1302,12 +1352,19 @@ class EacApplication {
         this.EnterLatched := false
     }
 
+    CanReleaseTab(*) => this.TabLatched
+    ReleaseTab(*) {
+        this.TabReleaseSerial += 1
+        this.TabLatched := false
+    }
+
     RenderSelection() {
         if this.Selected >= this.Config.InitialCandidates
             this.Expanded := true
         if this.Target && this.Target.Field.HasOwnProp("Identity") && this.Target.Field.Anchor {
             this.Gui.Show(this.Items, this.Selected, this.Target.Field.Anchor, this.CandidateCount())
-            this.Visible := true
+            if !this.Visible
+                this.Gui.Hide()
         } else
             this.Refresh()
     }
@@ -1418,6 +1475,13 @@ class EacApplication {
         HotIf
         Hotkey "~*Enter up", ObjBindMethod(this, "ReleaseEnter")
         this.ReleaseBindings.Push({Key: "~*Enter up", Condition: false})
+        condition := ObjBindMethod(this, "CanReleaseTab")
+        HotIf condition
+        Hotkey "$*Tab up", ObjBindMethod(this, "ReleaseTab")
+        this.ReleaseBindings.Push({Key: "*Tab up", Condition: condition})
+        HotIf
+        Hotkey "~*Tab up", ObjBindMethod(this, "ReleaseTab")
+        this.ReleaseBindings.Push({Key: "~*Tab up", Condition: false})
         condition := ObjBindMethod(this, "CanReleaseDelete")
         HotIf condition
         Hotkey "$*Delete up", ObjBindMethod(this, "ReleaseDelete")

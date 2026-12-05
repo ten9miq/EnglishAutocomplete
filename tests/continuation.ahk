@@ -119,6 +119,29 @@ Assert(!App.CanIntercept(enter), "unselected Enter remains native without a queu
 App.OnChar(0, " ")
 Assert(!App.NavigationPending && !App.CanIntercept(tab), "word boundary clears deferred ownership")
 
+for refreshedBeforeAction in [false, true] {
+    App.Begin(), App.OnChar(0, "x"), App.Before := App.Tracker.Word
+    reads := App.SnapshotCalls
+    Assert(tab.Condition.Call("$Tab") && App.SnapshotCalls = reads && App.TabNavigationProof,
+        "pending Tab is captured without requesting field text")
+    if refreshedBeforeAction
+        App.Refresh()
+    App.Action(tab, "$Tab")
+    if !refreshedBeforeAction {
+        Assert(App.QueuedNavigation.Length = 1 && !App.Selected, "captured Tab waits for a new preview")
+        App.Refresh()
+    }
+    Assert(App.Visible && App.Selected = 1 && App.TabSelected && !App.QueuedNavigation.Length,
+        "captured Tab selects the new preview on either side of publication")
+}
+App.Begin(), App.OnChar(0, "x")
+Assert(tab.Condition.Call("$Tab"), "first pending generation has an accepted Tab")
+App.OnChar(0, "y"), App.Before := App.Tracker.Word
+App.Action(tab, "$Tab"), App.Refresh()
+Assert(App.Visible && !App.Selected && !App.QueuedNavigation.Length, "older Tab cannot select a later input generation")
+App.Begin(), App.OnChar(0, "x"), App.LastInputAt -= 351
+Assert(!tab.Condition.Call("$Tab"), "expired pending Tab passes through")
+
 ; A stale browser selection must not discard the first observed letters.
 ; No candidate or navigation is available until a fully valid read succeeds.
 App.Begin(), App.Reset(), App.Readable := false, App.ReadFailure := "TextChanged"
@@ -542,7 +565,7 @@ class ContinuationApp extends EacApplication {
         this.FieldIdentity := "editor", this.RetryIdentity := "", this.PositionOffset := 0
         this.Ime.Allowed := true
         this.Policy := {Enabled: true, Keys: true, ImeStyleKeys: true, Tab: false, Enter: false, Learning: false}
-        this.Reset(), this.ReleaseEnter()
+        this.Reset(), this.ReleaseEnter(), this.ReleaseTab()
         this.EnterActionArmed := false, this.Commits := 0, this.LastCommit := ""
         this.Tracker.Feed("confi", this.ContextKey), this.Before := "confi", this.After := ""
         this.LearningTracker.Reset(), this.LearningTracker.Feed("confi", this.ContextKey)

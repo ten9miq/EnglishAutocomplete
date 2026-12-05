@@ -146,99 +146,126 @@ for binding in dateApp.BuildBindings() {
     if binding.Key = "Down"
         dateDown := binding
 }
-for pair in [[dateTab, "$Tab"], [dateDown, "$Down"]] {
-    dateApp.ReadyDate()
-    if pair[1] = dateDown {
-        Assert(!dateDown.Condition.Call("$Down"), "typed date preview leaves Down to the editor")
-        dateApp.Action(dateTab)
-        dateApp.FullChecks := 0
-    }
-    next := Mod(dateApp.Selected, dateApp.Items.Length) + 1
-    Assert(pair[1].Condition.Call(pair[2]) && dateApp.FullChecks = 1, "date HotIf performs one full check")
-    dateApp.Action(pair[1], pair[2])
-    Assert(dateApp.Selected = next && dateApp.FullChecks = 1 && dateApp.FocusChecks = 1,
-        "the same date navigation key does not repeat the full check")
-    dateApp.Action(pair[1], pair[2])
-    Assert(dateApp.Selected = Mod(next, dateApp.Items.Length) + 1 && dateApp.FullChecks = 2 && dateApp.FocusChecks = 1,
-        "a navigation proof is used only once")
-}
+dateApp.ReadyDate()
+Assert(dateTab.Condition.Call("$Tab") && !dateApp.FullChecks && !dateApp.FocusChecks,
+    "typed date Tab accepts without reading text or position in HotIf")
+dateApp.ReleaseTab()
+dateApp.Action(dateTab, "$Tab")
+Assert(dateApp.Selected = 1 && dateApp.FullChecks = 1 && !dateApp.TabLatched, "typed date validates once after an early key-up")
+dateApp.Action(dateTab, "$Tab")
+Assert(dateApp.Selected = 1 && dateApp.FullChecks = 1, "one accepted Tab cannot select twice")
+
+dateApp.ReadyDate()
+Assert(!dateDown.Condition.Call("$Down"), "typed date preview leaves Down to the editor")
+dateApp.Action(dateTab)
+dateApp.FullChecks := 0
+Assert(dateDown.Condition.Call("$Down") && dateApp.FullChecks = 1, "date arrow HotIf performs one full check")
+dateApp.Action(dateDown, "$Down")
+Assert(dateApp.Selected = 2 && dateApp.FullChecks = 1 && dateApp.FocusChecks = 1,
+    "the same date arrow does not repeat the full check")
+dateApp.Action(dateDown, "$Down")
+Assert(dateApp.Selected = 1 && dateApp.FullChecks = 2 && dateApp.FocusChecks = 1,
+    "an arrow proof is used only once")
 for change in ["direct", "key", "modifier", "expiry", "release", "generation", "field", "items", "row", "focus", "ime", "during focus", "nested action"] {
     dateApp.ReadyDate()
-    Assert(dateTab.Condition.Call("$Tab"), "date preflight succeeds before " change)
-    hotkeyName := "$Tab"
+    dateApp.Action(dateTab)
+    dateApp.FullChecks := 0
+    Assert(dateDown.Condition.Call("$Down"), "date arrow preflight succeeds before " change)
+    hotkeyName := "$Down"
     switch change {
         case "direct": hotkeyName := ""
-        case "key": hotkeyName := "$Down"
+        case "key": hotkeyName := "$Up"
         case "modifier": dateApp.ModifierState := 4
         case "expiry": dateApp.DateNavigationProof.At -= 51
-        case "release": dateApp.OnKeyUp(0, dateTab.Vk, 0)
+        case "release": dateApp.OnKeyUp(0, dateDown.Vk, 0)
         case "generation": dateApp.Tracker.Generation += 1
         case "field": dateApp.Target.Field := dateApp.Target.Field.Clone()
         case "items": dateApp.Items := dateApp.Items.Clone()
-        case "row": dateApp.Selected := 1
+        case "row": dateApp.Selected := 2
         case "focus": dateApp.FocusKey := "elsewhere"
         case "ime": dateApp.Ime.Allowed := false
         case "during focus": dateApp.DuringFocus := (*) => dateApp.Items := dateApp.Items.Clone()
-        case "nested action": dateApp.DuringFocus := (*) => dateApp.Action(dateTab, "$Tab")
+        case "nested action": dateApp.DuringFocus := (*) => dateApp.Action(dateDown, "$Down")
     }
-    dateApp.Action(dateTab, hotkeyName)
+    dateApp.Action(dateDown, hotkeyName)
     Assert(dateApp.FullChecks = (change = "nested action" ? 3 : 2) && !dateApp.DateNavigationProof,
-        "unsafe or unavailable shared proof takes the full path after " change)
+        "unsafe or unavailable arrow proof takes the full path after " change)
     if change = "focus" || change = "ime"
-        Assert(!dateApp.Selected, "lost focus or IME leaves no selected row")
+        Assert(dateApp.Selected = 1, "lost focus or IME does not move the selection")
 }
-dateApp.ReadyDate(), dateApp.DuringFull := (*) => dateApp.OnKeyUp(0, dateTab.Vk, 0)
-Assert(dateTab.Condition.Call("$Tab") && !dateApp.DateNavigationProof, "invalidation during HotIf never publishes a proof")
-dateApp.Action(dateTab, "$Tab")
-Assert(dateApp.FullChecks = 2, "a condition interrupted before publication uses the normal action check")
+dateApp.ReadyDate(), dateApp.Action(dateTab)
+dateApp.FullChecks := 0
+dateApp.DuringFull := (*) => dateApp.OnKeyUp(0, dateDown.Vk, 0)
+Assert(dateDown.Condition.Call("$Down") && !dateApp.DateNavigationProof, "invalidation during HotIf never publishes an arrow proof")
+dateApp.Action(dateDown, "$Down")
+Assert(dateApp.FullChecks = 2, "an arrow condition interrupted before publication uses the normal action check")
 
-uiaApp := SelectedTabApp()
-uiaBindings := Map()
-for binding in uiaApp.BuildBindings()
-    uiaBindings[StrLower(binding.Key)] := binding
-uiaTab := uiaBindings["tab"], uiaBack := uiaBindings["+tab"]
-uiaApp.ReadyUia()
-Assert(uiaTab.Condition.Call("$Tab") && uiaApp.FocusChecks = 1 && !uiaApp.SelectedTabProof,
-    "first Tab needs a live UIA check")
-uiaApp.Action(uiaTab, "$Tab")
-Assert(uiaApp.TabSelected && uiaApp.Selected = 1 && uiaApp.FocusChecks = 2, "first Tab actually starts selection")
-Assert(uiaTab.Condition.Call("$Tab") && uiaApp.FocusChecks = 2, "second Tab uses recent UIA evidence in HotIf")
-uiaApp.OnKeyUp(0, 9, 0)
-uiaApp.Action(uiaTab, "$Tab")
-Assert(uiaApp.Selected = 2 && !uiaApp.SelectedTabProof && uiaApp.FocusChecks = 3,
-    "second Tab validates current UIA only once and survives key release before action")
-uiaApp.Target.Field.FocusVerifiedAt -= 651
-Assert(uiaBack.Condition.Call("$+Tab") && uiaApp.FocusChecks = 4, "expired UIA evidence uses a live check in HotIf")
-uiaApp.Action(uiaBack, "$+Tab")
-Assert(uiaApp.Selected = 1 && uiaApp.FocusChecks = 5, "live fallback still navigates after selection has aged")
-
-for change in ["element in the same window", "focus", "IME", "IME during action", "replaced items", "items replaced during action", "expired action"] {
-    uiaApp.ReadyUia()
-    uiaApp.Action(uiaTab)
-    Assert(uiaTab.Condition.Call("$Tab"), "selected Tab is accepted before " change)
-    switch change {
-        case "element in the same window": uiaApp.FocusAllowed := false
-        case "focus": uiaApp.FocusKey := "elsewhere"
-        case "IME": uiaApp.Ime.Allowed := false
-        case "IME during action": uiaApp.DuringFocus := (*) => uiaApp.Ime.Allowed := false
-        case "replaced items": uiaApp.Items := uiaApp.Items.Clone()
-        case "items replaced during action": uiaApp.DuringFocus := (*) => uiaApp.Items := uiaApp.Items.Clone()
-        case "expired action": uiaApp.SelectedTabProof.At -= 51
+tabApp := TabNavigationApp()
+tabBindings := Map()
+for binding in tabApp.BuildBindings()
+    tabBindings[StrLower(binding.Key)] := binding
+tab := tabBindings["tab"], back := tabBindings["+tab"]
+for provider in ["Native", "Sakura182", "UIA", "UIA ComboBox"] {
+    for binding in [tab, back] {
+        tabApp.ReadyProvider(provider)
+        name := "$" binding.Key
+        Assert(binding.Condition.Call(name) && !tabApp.FullChecks && !tabApp.FocusChecks && tabApp.TabNavigationProof,
+            "Tab needs no editor query in HotIf for " provider " " binding.Key)
+        tabApp.Action(binding, name)
+        Assert(tabApp.TabSelected && tabApp.Selected = (binding = tab ? 1 : tabApp.Items.Length)
+            && tabApp.FullChecks + tabApp.FocusChecks = 1 && tabApp.TabLatched,
+            "first Tab makes one validation before selecting in " provider " " binding.Key)
+        Assert(binding.Condition.Call(name) && tabApp.FullChecks + tabApp.FocusChecks = 1,
+            "repeat Tab also avoids editor queries in HotIf")
+        tabApp.Action(binding, name)
+        Assert(tabApp.Selected = (binding = tab ? 2 : tabApp.Items.Length - 1)
+            && tabApp.FullChecks + tabApp.FocusChecks = 2, "repeat moves to the next row after revalidation")
+        tabApp.ReleaseTab()
     }
-    uiaApp.Action(uiaTab, "$Tab")
-    Assert(!uiaApp.Visible && !uiaApp.TabSelected && !uiaApp.Selected && !uiaApp.SelectedTabProof,
-        "accepted Tab clears a lost selection after " change)
 }
-uiaApp.ReadyUia(), uiaApp.Action(uiaBack)
-Assert(uiaApp.Selected = uiaApp.Items.Length && uiaApp.TabSelected && uiaApp.CanIntercept(uiaBindings["up"]),
-    "first Shift Tab selects the last row and enables arrows")
-uiaApp.OnChar(0, "d")
-Assert(!uiaApp.TabSelected && !uiaApp.CanIntercept(uiaBindings["up"]), "new text ends arrow ownership")
-uiaApp.ReadyUia(), uiaApp.Target.Field.VirtualFocusCandidate := true
-uiaApp.Action(uiaTab)
-uiaApp.FocusChecks := 0
-Assert(uiaTab.Condition.Call("$Tab") && uiaApp.FocusChecks = 1 && !uiaApp.SelectedTabProof,
-    "virtual UIA keeps its existing synchronous focus check")
+for change in ["same-window editor", "focus", "IME", "IME during action", "replaced items", "items replaced during action", "expired action"] {
+    tabApp.ReadyProvider("UIA")
+    Assert(tab.Condition.Call("$Tab"), "Tab is accepted before " change)
+    switch change {
+        case "same-window editor": tabApp.FocusAllowed := false
+        case "focus": tabApp.FocusKey := "elsewhere"
+        case "IME": tabApp.Ime.Allowed := false
+        case "IME during action": tabApp.DuringFocus := (*) => tabApp.Ime.Allowed := false
+        case "replaced items": tabApp.Items := tabApp.Items.Clone()
+        case "items replaced during action": tabApp.DuringFocus := (*) => tabApp.Items := tabApp.Items.Clone()
+        case "expired action": tabApp.TabNavigationProof.At -= 51
+    }
+    tabApp.Action(tab, "$Tab")
+    Assert(!tabApp.Visible && !tabApp.Selected && !tabApp.Committed && !tabApp.TabNavigationProof,
+        "accepted Tab cancels the old popup after " change)
+    Assert(tab.Condition.Call("$Tab") && !tabApp.TabNavigationProof, "repeat from the same press stays suppressed after cancel")
+    tabApp.ReleaseTab()
+    Assert(!tab.Condition.Call("$Tab"), "new Tab passes normally after release")
+}
+for change in ["no candidates", "no recent check", "changing focus", "IME", "disabled keys", "new input"] {
+    tabApp.ReadyProvider("Native")
+    switch change {
+        case "no candidates": tabApp.Hide(), tabApp.Items := []
+        case "no recent check": tabApp.Target.TabVerifiedAt -= 651
+        case "changing focus": tabApp.FocusKey := "elsewhere"
+        case "IME": tabApp.Ime.Allowed := false
+        case "disabled keys": tabApp.Target.Policy.Keys := false
+        case "new input": tabApp.Tracker.Feed("d", "test")
+    }
+    Assert(!tab.Condition.Call("$Tab") && !back.Condition.Call("$+Tab") && !tabApp.TabNavigationProof && !tabApp.FullChecks,
+        "new Tab and Shift Tab pass through after " change)
+}
+tabApp.ReadyProvider("Native")
+Assert(tab.Condition.Call("$Tab"), "Native Tab is accepted before an external edit")
+tabApp.Allowed := false
+tabApp.Action(tab, "$Tab")
+Assert(!tabApp.Visible && !tabApp.Selected && tabApp.FullChecks = 1, "Native field is revalidated outside HotIf")
+tabApp.ReadyProvider("UIA")
+Assert(tab.Condition.Call("$Tab"), "old candidate receives a Tab before typing")
+tabApp.OnChar(0, "d")
+tabApp.ShowNewCandidate()
+tabApp.Action(tab, "$Tab")
+Assert(tabApp.Visible && !tabApp.Selected && !tabApp.FocusChecks, "old Tab cannot select a newly typed candidate")
 
 FileAppend "PASS navigation_checks=" Checks " AHK=" A_AhkVersion "`n", "*"
 ExitApp 0
@@ -270,6 +297,7 @@ class NavigationApp extends EacApplication {
         this.Visible := true, this.Navigating := false, this.Selected := 0, this.Committed := 0
         this.Expanded := false
         this.ReleaseEnter()
+        this.ReleaseTab()
         this.EnterActionArmed := false, this.Accepting := false
         if this.HasOwnProp("Ime")
             this.Ime.Allowed := true
@@ -280,6 +308,7 @@ class NavigationApp extends EacApplication {
         this.Pending := []
         this.Items := [1,2,3,4,5,6,7,8,9]
         this.Target := {Context: {Key: "test"}, Ime: {Key: "test"}, Field: {Before: "confi", After: "", Position: 5},
+            TabVerifiedAt: A_TickCount,
             Policy: {Enabled: true, Keys: true, Tab: false, Enter: false, ImeStyleKeys: true}}
     }
     Snapshot() => this.Allowed && this.Ime.Allowed ? this.Target : false
@@ -316,6 +345,7 @@ class NavigationApp extends EacApplication {
 
 class NavigationGui {
     Visible := true
+    Show(*) => this.Visible := true
     Hide() => this.Visible := false
 }
 
@@ -353,12 +383,25 @@ class DateNavigationApp extends NavigationApp {
     }
 }
 
-class SelectedTabApp extends NavigationApp {
-    ReadyUia() {
+class TabNavigationApp extends NavigationApp {
+    ReadyProvider(provider) {
         this.Ready()
-        this.FocusKey := "test", this.FocusAllowed := true, this.FocusChecks := 0, this.DuringFocus := false
-        this.Target.Field := {Identity: "editor", Provider: "UIA", Anchor: false,
-            VirtualFocusCandidate: false, FocusVerifiedAt: A_TickCount}
+        this.FocusKey := "test", this.FocusAllowed := true, this.DuringFocus := false
+        this.FocusChecks := 0, this.FullChecks := 0
+        if SubStr(provider, 1, 3) = "UIA"
+            this.Target.Field := {Identity: "editor", Provider: "UIA", Anchor: {Method: provider = "UIA" ? "UIACaret" : "UIAField"},
+                VirtualFocusCandidate: provider != "UIA", FocusVerifiedAt: A_TickCount}
+        else
+            this.Target.Field.Provider := provider
+    }
+    ShowNewCandidate() {
+        this.Items := this.Items.Clone()
+        this.Visible := true, this.NavigationPending := false
+        this.ShownGeneration := this.Tracker.Generation
+    }
+    Snapshot() {
+        this.FullChecks += 1
+        return super.Snapshot()
     }
     CurrentContext() => {Key: this.FocusKey}
     FocusedTarget(field, context) {
