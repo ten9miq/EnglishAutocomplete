@@ -325,6 +325,7 @@ CheckDateRanking(app, user, bindings) {
             Assert(!app.Visible || !app.DateCandidate(), "unsafe or invalid labeled date does not show a date " text)
         }
         CheckWeekdayAliases(app, bindings)
+        CheckWeekdayRanking(app, user, bindings)
         CheckAppendedWord(app, bindings)
         CheckAppendedUia(app, bindings)
     } finally {
@@ -340,7 +341,7 @@ CheckWeekdayAliases(app, bindings) {
     app.Config.MinLength := 3
     try {
         for token in ["getu", "ka", "do", "kin"] {
-            PreviewRankedDate(app, token)
+            PreviewRankedDate(app, token, false)
             Assert(app.Visible && app.Items[1].DateToken == token, "observed alias produces a date preview " token)
             if StrLen(token) < app.Config.MinLength
                 Assert(app.Items.Length = 5, "dictionary minimum does not hide date candidates " token)
@@ -358,6 +359,50 @@ CheckWeekdayAliases(app, bindings) {
         app.OnChar(0, "g"), app.Before := "dog", app.Refresh()
         Assert(app.Visible && !app.DateCandidate(), "typing beyond a weekday alias returns to word candidates")
     } finally app.Config.MinLength := minLength
+}
+
+CheckWeekdayRanking(app, user, bindings) {
+    global DateFixtureKeys
+    preferred := "weekday-md-slash-weekday"
+    PreviewRankedDate(app, "kin")
+    Assert(app.Items[2].FormatId == preferred && !user.DateFormatCounts().Has(preferred),
+        "prior direct date usage does not change the default weekday ranking")
+    Loop 2
+        app.Action(bindings["tab"])
+    Assert(app.Selected = 2 && !user.DateFormatCounts().Has(preferred), "selecting a weekday row does not record a use")
+    app.Action(bindings["esc"])
+    Assert(!user.DateFormatCounts().Has(preferred), "cancelling a weekday selection does not record a use")
+
+    PreviewRankedDate(app, "kin")
+    Loop 2
+        app.Action(bindings["tab"])
+    expected := "{Backspace 3}{Text}" app.Items[2].Word
+    Assert(app.CanIntercept(bindings["enter"]), "selected weekday candidate can be confirmed")
+    app.Action(bindings["enter"])
+    Assert(DateFixtureKeys == expected && user.DateFormatCounts().Get(preferred, 0) = 1,
+        "successful confirmation counts the weekday format once")
+
+    PreviewRankedDate(app, "mon")
+    Assert(app.Items[1].FormatId == preferred, "weekday usage transfers to a different day and language")
+    app.Action(bindings["tab"])
+    Assert(app.Commit() && user.DateFormatCounts().Get(preferred, 0) = 2,
+        "confirmations using different weekday shortcuts share one count")
+
+    PreviewRankedDate(app, "getu", false)
+    Assert(app.Items[1].FormatId == preferred, "learning opt-out still uses the saved weekday ranking")
+    app.Action(bindings["tab"])
+    Assert(app.Commit() && user.DateFormatCounts().Get(preferred, 0) = 2,
+        "confirmation with learning disabled does not increment the count")
+
+    PreviewRankedDate(app, "fri")
+    app.Action(bindings["tab"])
+    app.Before := "friday", DateFixtureKeys := ""
+    Assert(!app.Commit() && DateFixtureKeys == "" && user.DateFormatCounts().Get(preferred, 0) = 2,
+        "rejected weekday confirmation does not send or count anything")
+
+    PreviewRankedDate(app, "/14")
+    Assert(app.Items[1].FormatId == "ymd-hyphen" && user.DateFormatCounts().Get("md-slash-weekday", 0) = 1,
+        "weekday confirmations leave direct date usage and ranking independent")
 }
 
 CheckAppendedWord(app, bindings) {

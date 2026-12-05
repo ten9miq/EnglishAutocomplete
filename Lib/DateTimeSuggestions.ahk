@@ -119,6 +119,8 @@ class EacDateTimeSuggestions {
         if typed && replace {
             stamp := this.TypedStamp(date, now)
             formats := stamp = "" ? [] : this.ShortFormats(stamp, formatCounts)
+        } else if date.Kind = "Day" || date.Kind = "Weekday" {
+            formats := this.RelativeFormats(date, now, formatCounts)
         } else {
             formats := []
             for value in this.FixedValues(date, token, now)
@@ -144,21 +146,34 @@ class EacDateTimeSuggestions {
         return items
     }
 
+    static RelativeFormats(date, now, counts) {
+        weekdayShortcut := date.Kind = "Weekday"
+        offset := weekdayShortcut ? Mod(date.Day - Integer(FormatTime(now, "WDay")) + 6, 7) + 1 : date.Offset
+        stamp := DateAdd(now, offset, "Days")
+        year := SubStr(stamp, 1, 4), month := SubStr(stamp, 5, 2), day := SubStr(stamp, 7, 2)
+        monthNumber := Integer(month), dayNumber := Integer(day)
+        weekday := this.WeekdaySuffix(stamp)
+        slash := this.SlashDate(stamp) weekday
+        hyphen := year "-" month "-" day
+        compact := SubStr(stamp, 1, 8)
+        japanese := year "年" monthNumber "月" dayNumber "日"
+        if !weekdayShortcut
+            return [{Word: slash}, {Word: hyphen}, {Word: compact}, {Word: japanese}]
+
+        ; The weekday prefix keeps usage separate from directly typed dates.
+        formats := [
+            {FormatId: "weekday-ymd-slash-weekday", Word: slash},
+            {FormatId: "weekday-md-slash-weekday", Word: monthNumber "/" dayNumber weekday},
+            {FormatId: "weekday-ymd-hyphen", Word: hyphen},
+            {FormatId: "weekday-ymd-compact", Word: compact},
+            {FormatId: "weekday-ymd-japanese", Word: japanese}]
+        return this.RankFormats(formats, counts)
+    }
+
     static FixedValues(date, token, now) {
         if date.Kind = "Typed" {
             stamp := this.TypedStamp(date, now)
             return stamp = "" ? [] : [token this.WeekdaySuffix(stamp)]
-        }
-        if date.Kind = "Day" || date.Kind = "Weekday" {
-            offset := date.Kind = "Day" ? date.Offset : Mod(date.Day - Integer(FormatTime(now, "WDay")) + 6, 7) + 1
-            stamp := DateAdd(now, offset, "Days")
-            year := SubStr(stamp, 1, 4), month := SubStr(stamp, 5, 2), day := SubStr(stamp, 7, 2)
-            weekday := this.WeekdaySuffix(stamp)
-            formats := [this.SlashDate(stamp) weekday, year "-" month "-" day,
-                SubStr(stamp, 1, 8), year "年" Integer(month) "月" Integer(day) "日"]
-            if date.Kind = "Weekday"
-                formats.InsertAt(2, Integer(month) "/" Integer(day) weekday)
-            return formats
         }
         hour := SubStr(now, 9, 2), minute := SubStr(now, 11, 2)
         time := hour ":" minute
@@ -187,6 +202,10 @@ class EacDateTimeSuggestions {
             {FormatId: "md-underscore", Word: StrReplace(monthDay, "/", "_")},
             {FormatId: "md-compact", Word: SubStr(compact, 5)},
             {FormatId: "ymd-hyphen", Word: StrReplace(slash, "/", "-")}]
+        return this.RankFormats(formats, counts)
+    }
+
+    static RankFormats(formats, counts) {
         if !counts || !counts.Count
             return formats
         sorted := []

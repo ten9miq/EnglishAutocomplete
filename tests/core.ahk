@@ -302,6 +302,15 @@ CheckDateTime() {
     for index, expected in ["2026/11/20(金)", "11/20(金)", "2026-11-20", "20261120", "2026年11月20日"]
         Assert(items[index].Word == expected, "next Friday formats in order " index)
     Assert(DateItems("wed", "20260908120000")[2].Word == "9/9(水)", "weekday month and day are not zero-padded")
+    weekdayCounts := Map("weekday-md-slash-weekday", 3, "weekday-ymd-hyphen", 3, "ymd-compact", 10)
+    items := DateItems("kin", "20261119120000", [], 2, weekdayCounts)
+    Assert(items.Length = 2 && items[1].Word == "11/20(金)" && items[2].Word == "2026-11-20",
+        "weekday usage sorts before the candidate limit, with ties in default order")
+    Assert(DateItems("wed", "20260908120000", [], 1, weekdayCounts)[1].Word == "9/9(水)",
+        "the same format ID ranks another weekday and date")
+    Assert(DateItems("3", stamp, [], 1, weekdayCounts)[1].Word == "20261103"
+        && DateItems("today", stamp, [], 1, weekdayCounts)[1].Word == "2026/11/29(日)",
+        "weekday usage is independent of direct and other relative dates")
     for aliases in [["sun", "niti", "nichi"], ["mon", "getu", "getsu"], ["tue", "ka"],
         ["wed", "sui"], ["thu", "moku"], ["fri", "kin"], ["sat", "do"]] {
         expected := DateItems(aliases[1], stamp)
@@ -362,7 +371,8 @@ CheckDateTime() {
     for item in DateItems("3", stamp)
         ids[item.FormatId] := true
     Assert(ids.Count = 9 && !DateItems("today", stamp, [], 1, counts)[1].HasOwnProp("FormatId")
-        && !DateItems("2026/11/03", stamp, [], 1, counts)[1].HasOwnProp("FormatId"), "distinct format IDs only for short dates")
+        && !DateItems("2026/11/03", stamp, [], 1, counts)[1].HasOwnProp("FormatId"),
+        "short dates have distinct format IDs and other fixed dates need none")
     for token in ["0", "32", "31", "/", "/0", "/31", "/32", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
         "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", ";D", ";date"]
         Assert(!DateItems(token, stamp).Length, "invalid or incomplete date " token)
@@ -484,11 +494,12 @@ CheckDateFormatUsage() {
             "opening a version 1 database adds date usage and preserves personal words")
         Assert(user.ObserveDateFormat("md-slash-weekday") && user.ObserveDateFormat("md-slash-weekday")
             && user.ObserveDateFormat("ymd-compact"), "format counts are stored independently")
+        Assert(user.ObserveDateFormat("weekday-md-slash-weekday"), "weekday count can be added to an existing database schema")
         user.Db.Close()
         user := EacUserDictionary(path)
         counts := user.DateFormatCounts()
-        Assert(counts.Count = 2 && counts["md-slash-weekday"] = 2 && counts["ymd-compact"] = 1,
-            "format counts survive reopening the database")
+        Assert(counts.Count = 3 && counts["md-slash-weekday"] = 2 && counts["ymd-compact"] = 1
+            && counts["weekday-md-slash-weekday"] = 1, "both groups of format counts survive reopening the database")
         locker := EacSQLite(path)
         locker.Query("BEGIN EXCLUSIVE")
         Assert(user.DateFormatCounts().Count = 0 && !user.ObserveDateFormat("md-slash-weekday"),
@@ -496,7 +507,7 @@ CheckDateFormatUsage() {
         locker.Query("ROLLBACK")
         Assert(user.DateFormatCounts()["md-slash-weekday"] = 2, "failed recording leaves the stored count unchanged")
         user.ResetFrequency()
-        Assert(user.DateFormatCounts().Count = 2, "word frequency reset retains date format counts")
+        Assert(user.DateFormatCounts().Count = 3, "word frequency reset retains both groups of date format counts")
         user.Clear()
         Assert(user.DateFormatCounts().Count = 0 && !user.Find("legacy").Length, "full reset removes words and date format counts")
     } finally {
