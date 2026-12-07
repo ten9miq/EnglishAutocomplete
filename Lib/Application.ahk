@@ -754,8 +754,9 @@ class EacApplication {
                 items := wordPrefix ? this.Engine.Search(word) : []
                 if date {
                     now := A_Now
-                    counts := (date.HasOwnProp("Short") || date.Kind = "Weekday") ? this.User.DateFormatCounts() : false
-                    items := EacDateTimeSuggestions.Candidates(date, dateToken, now, items, this.Config.MaxCandidates, counts)
+                    counts := EacDateTimeSuggestions.HasDateFormats(date) ? this.User.DateFormatCounts() : false
+                    items := EacDateTimeSuggestions.Candidates(date, dateToken, now, items, this.Config.MaxCandidates, counts,
+                        this.Config.InitialCandidates)
                 }
                 if generation != this.Tracker.Generation
                     return

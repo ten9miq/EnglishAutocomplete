@@ -307,16 +307,27 @@ RunDateTimeTests() {
     RunDateImeTests()
     RunEmbeddedCompletionTests()
     Prepare()
-    EnterDateFixtureText("yes")
+    TypeFixture("ka")
     Assert(App.Visible && App.Selected = 0 && App.CandidateCount() = 5, "bare date alias starts with five unselected candidates")
-    Assert(App.Items[1].DateToken == "yes" && !App.Items[5].HasOwnProp("DateToken"), "four dates precede dictionary candidates")
+    Assert(App.Items[1].DateToken == "ka" && !App.Items[5].HasOwnProp("DateToken")
+        && App.Items[6].DateToken == "ka", "ka shows an English word before expanding to further dates")
     Assert(!App.CanIntercept(bindings["enter"]), "unselected Enter belongs to the focused field")
     Loop 5
         App.Action(bindings["tab"])
     Assert(App.Selected = 5 && App.CandidateCount() = 9, "selecting the dictionary row expands the list")
-    expected := App.Items[5].Word
+    expected := "ka" SubStr(App.Items[5].Word, 3)
     CommitFixtureDate()
     Assert(TestEdit.Value == expected, "dictionary row still inserts its suffix")
+
+    Prepare()
+    TypeFixture("tom")
+    Assert(App.Visible && App.Items[1].DateToken == "tom", "actual typing previews the next date")
+    expected := SubStr(App.Items[1].Word, 6)
+    Assert(App.Items[2].Word == expected, "tom offers the zero-padded month and day with weekday")
+    Loop 2
+        App.Action(bindings["tab"])
+    CommitFixtureDate()
+    Assert(TestEdit.Value == expected, "tom is replaced by the selected yearless date")
 
     for pair in [["yes", ""], ["29", ""], ["10/5", ""], ["2024/2/29", "2024/2/29(木)"],
         ["20261129", "20261129(日)"], [";t", ""], [";dt", ""]] {
@@ -330,6 +341,17 @@ RunDateTimeTests() {
         CommitFixtureDate()
         Assert(TestEdit.Value == "prefix " expected " tail", "date edit preserves neighboring text " pair[1])
     }
+
+    Prepare()
+    TestEdit.Value := " tail"
+    SendMessage 0xB1, 0, 0, TestEdit.Hwnd
+    EnterDateFixtureText("prefix 2024/2/29")
+    Assert(App.Visible && !App.Items[1].ReplaceToken && App.Items[2].Word == "2024/02/29(木)",
+        "full date can append in the input style or replace with a shared format")
+    Loop 2
+        App.Action(bindings["tab"])
+    CommitFixtureDate()
+    Assert(TestEdit.Value == "prefix 2024/02/29(木) tail", "full date replacement preserves neighboring text")
 
     for entry in [["abc", "/3", "）tail", 6], ["予定", "3", "、次", 5], ["（", "11/3", "）", 7],
         ["（", "/03", "）", 8]] {
@@ -361,6 +383,8 @@ RunDateTimeTests() {
     Sleep 100
     Assert(TestEdit.Value == "既存" expected "）", "direct selection inserts the fifth format in the fixture")
 
+    keyDelay := A_KeyDelay, keyDuration := A_KeyDuration
+    SetKeyDelay keyDelay, 20 ; keep injected hotkey presses down long enough to observe separate release events
     Prepare()
     TypeFixture("=>11")
     Assert(TestEdit.Value == "=>11" && App.Tracker.DateRun == "11" && App.Visible && App.Items[1].DateToken == "11",
@@ -369,6 +393,7 @@ RunDateTimeTests() {
     Assert(App.Items[2].Word == expected, "the second candidate keeps the weekday without the year")
     SendFixture("{Tab}")
     Sleep 100
+    Assert(App.Selected = 1, "actual Tab selects the arrow date before number confirmation")
     SendFixture("2")
     Sleep 100
     Assert(!App.Visible && TestEdit.Value == "=>" expected, "number selection replaces the date and preserves the arrow")
@@ -386,6 +411,7 @@ RunDateTimeTests() {
         Sleep 100
         Assert(!App.Visible && TestEdit.Value == expected, "actual date number commits the requested row " key)
     }
+    SetKeyDelay keyDelay, keyDuration
 
     Prepare()
     TypeFixture("2026/12/03(/3")
@@ -434,11 +460,12 @@ RunDateTimeTests() {
     Prepare()
     EnterDateFixtureText("20261129")
     App.Action(bindings["tab"])
-    Assert(App.CanIntercept(bindings["1"]) && !App.CanIntercept(bindings["2"])
-        && !App.CanIntercept(bindings["numpad2"]), "only the one displayed date row can be confirmed")
-    SendFixture("2")
+    Assert(App.CanIntercept(bindings["1"]) && App.CanIntercept(bindings["5"])
+        && !App.CanIntercept(bindings["6"]) && !App.CanIntercept(bindings["numpad6"]),
+        "only currently displayed date rows can be confirmed")
+    SendFixture("6")
     Sleep 120
-    Assert(!App.Visible && TestEdit.Value == "202611292", "an undisplayed number remains ordinary input")
+    Assert(!App.Visible && TestEdit.Value == "202611296", "an undisplayed number remains ordinary input")
     Prepare()
     EnterDateFixtureText("1")
     first := App.Items[1].Word
@@ -500,6 +527,7 @@ RunDateTimeTests() {
     Prepare()
     App.DateTestUia := true
     EnterDateFixtureText("2024/02/29")
+    Sleep App.Config.DebounceMs + 30 ; allow the deferred UIA caret update before selecting
     Assert(App.Visible && App.Target.Field.Provider = "UIA", "live UIA snapshot reaches date preview")
     App.Action(bindings["tab"])
     CommitFixtureDate()

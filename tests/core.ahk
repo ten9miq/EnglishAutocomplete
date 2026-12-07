@@ -278,7 +278,8 @@ ExitApp 0
 CheckDateTime() {
     global Engine
     stamp := "20261129143508"
-    dayFormats := ["2026/11/29(日)", "2026-11-29", "20261129", "2026年11月29日"]
+    dayFormats := ["2026/11/29(日)", "11/29(日)", "2026-11-29", "20261129", "2026年11月29日",
+        "2026/11/29", "11/29", "2026_11_29", "11_29"]
     for entry in [["today", dayFormats], [";d", dayFormats], [";t", ["14:35", "14:35:08"]],
         ["now", ["14:35", "2026-11-29 14:35", "2026/11/29(日) 14:35", "20261129_1435"]],
         [";dt", ["2026-11-29 14:35", "2026/11/29(日) 14:35", "20261129_1435", "2026-11-29_14-35"]]] {
@@ -295,22 +296,17 @@ CheckDateTime() {
         items := DateItems(token, "20261227143508") ; Sunday
         expected := ["2027/01/03(日)", "2026/12/28(月)", "2026/12/29(火)", "2026/12/30(水)",
             "2026/12/31(木)", "2027/01/01(金)", "2027/01/02(土)"][index]
-        Assert(items.Length = 5 && items[1].Word == expected && items[1].ReplaceToken && !items[1].Learned,
+        Assert(items.Length = 9 && items[1].Word == expected && items[1].ReplaceToken && !items[1].Learned,
             "next weekday and ordinary date formats " token)
     }
-    items := DateItems("kin", "20261119120000")
-    for index, expected in ["2026/11/20(金)", "11/20(金)", "2026-11-20", "20261120", "2026年11月20日"]
-        Assert(items[index].Word == expected, "next Friday formats in order " index)
-    Assert(DateItems("wed", "20260908120000")[2].Word == "9/9(水)", "weekday month and day are not zero-padded")
-    weekdayCounts := Map("weekday-md-slash-weekday", 3, "weekday-ymd-hyphen", 3, "ymd-compact", 10)
-    items := DateItems("kin", "20261119120000", [], 2, weekdayCounts)
-    Assert(items.Length = 2 && items[1].Word == "11/20(金)" && items[2].Word == "2026-11-20",
-        "weekday usage sorts before the candidate limit, with ties in default order")
-    Assert(DateItems("wed", "20260908120000", [], 1, weekdayCounts)[1].Word == "9/9(水)",
-        "the same format ID ranks another weekday and date")
-    Assert(DateItems("3", stamp, [], 1, weekdayCounts)[1].Word == "20261103"
-        && DateItems("today", stamp, [], 1, weekdayCounts)[1].Word == "2026/11/29(日)",
-        "weekday usage is independent of direct and other relative dates")
+    Assert(DateItems("wed", "20260908120000")[2].Word == "09/09(水)", "weekday month and day are zero-padded")
+    counts := Map("weekday-md-slash-weekday", 3, "md-slash-weekday", 2, "ymd-hyphen", 4, "md-compact", 10)
+    for entry in [["kin", "11/20(金)"], ["today", "11/19(木)"], ["/3", "11/03(火)"]] {
+        items := DateItems(entry[1], "20261119120000", [], 6, counts)
+        Assert(items[1].FormatId == "md-slash-weekday" && items[1].Word == entry[2]
+            && items[2].FormatId == "ymd-hyphen" && items[6].FormatId == "md-compact",
+            "legacy and shared usage combine within each format group " entry[1])
+    }
     for aliases in [["sun", "niti", "nichi"], ["mon", "getu", "getsu"], ["tue", "ka"],
         ["wed", "sui"], ["thu", "moku"], ["fri", "kin"], ["sat", "do"]] {
         expected := DateItems(aliases[1], stamp)
@@ -324,13 +320,28 @@ CheckDateTime() {
                     "weekday alias date and replacement " token)
         }
     }
-    words := Engine.Search("do")
-    dates := DateItems("do", stamp, words, 5)
-    Assert(words.Length && dates.Length = 5 && dates[5] = words[1], "short weekday alias keeps the first dictionary candidate")
+    december := "20271206143508"
+    for entry in [["asu", "12/07(火)"], ["asatte", "12/08(水)"], ["siasatte", "12/09(木)"],
+        ["kinou", "12/05(日)"], ["ototoi", "12/04(土)"]] {
+        items := DateItems(entry[1], december)
+        Assert(items.Length = 9 && items[2].Word == entry[2], "relative reading " entry[1])
+    }
+    Assert(DateItems("asatte", "20261230235959")[1].Word == "2027/01/01(金)"
+        && DateItems("ototoi", "20240301000001")[1].Word == "2024/02/28(水)", "relative readings cross calendar boundaries")
+    shared := ["2027/12/07(火)", "12/07(火)", "2027-12-07", "20271207", "2027年12月7日",
+        "2027/12/07", "12/07", "2027_12_07", "12_07", "1207"]
+    for token in ["tom", "ka", "7", "/7", "12/7", "2027/12/7"] {
+        ; Test generation of all ten formats before applying the configured limit (at most nine).
+        items := DateItems(token, december, [], 11)
+        offset := token == "2027/12/7" ? 1 : 0
+        Assert(items.Length = shared.Length + offset, "shared format count " token)
+        for index, expected in shared
+            Assert(items[index + offset].Word == expected, "common date format and order " token " " index)
+    }
     Assert(DateItems("mon", "20261228235959")[1].Word == "2027/01/04(月)", "same weekday means seven days later")
     Assert(DateItems("thu", "20240227235959")[1].Word == "2024/02/29(木)", "next weekday across leap day")
-    for token in ["Mon", "Getu", "monday", "dog", "kata"]
-        Assert(!DateItems(token, stamp).Length, "weekday aliases require exact lowercase " token)
+    for token in ["Mon", "Getu", "monday", "dog", "kata", "Asu", "asattex", "otot"]
+        Assert(!DateItems(token, stamp).Length, "date shortcuts require exact lowercase " token)
     for entry in [["1", "2026/11/01(日)"], ["10", "2026/11/10(火)"], ["29", "2026/11/29(日)"],
         ["/29", "2026/11/29(日)"], ["10/5", "2026/10/05(月)"], ["2026-1-5", "2026-1-5(月)", false],
         ["2024/2/29", "2024/2/29(木)", false], ["20261129", "20261129(日)", false]] {
@@ -339,40 +350,45 @@ CheckDateTime() {
         Assert(item.Word == entry[2] && item.TypedDate && !item.Learned
             && item.ReplaceToken = (entry.Length = 2), "typed date " entry[1])
         if entry.Length = 3
-            Assert(items.Length = 1, "date with a year only appends the weekday " entry[1])
+            Assert(items.Length = 9 && items[2].ReplaceToken, "date with a year offers both append and replace " entry[1])
     }
-    shortFormats := ["2026/11/03(火)", "11/03(火)", "2026/11/03", "11/03", "2026_11_03",
-        "20261103", "11_03", "1103", "2026-11-03"]
+    items := DateItems("2027/12/07", december)
+    Assert(items[1].Word == shared[1] && !items[1].ReplaceToken && items[1].FormatId == "ymd-slash-weekday",
+        "deduplicated format can append and learn the shared style")
+    for index, item in items
+        Assert(item.Word != "2027/12/07" && (index = 1 || item.Word != shared[1]), "skip duplicate and unchanged full date")
+    shortFormats := ["2026/11/03(火)", "11/03(火)", "2026-11-03", "20261103", "2026年11月3日",
+        "2026/11/03", "11/03", "2026_11_03", "11_03", "1103"]
     for token in ["3", "03", "/3", "/03", "11/3"] {
         items := DateItems(token, stamp)
-        Assert(items.Length = shortFormats.Length, "short date format count " token)
-        for index, expected in shortFormats {
-            item := items[index]
-            Assert(item.Word == expected && item.DateToken == token && item.TypedDate
+        Assert(items.Length = 9, "short date format count " token)
+        for index, item in items {
+            Assert(item.Word == shortFormats[index] && item.DateToken == token && item.TypedDate
                 && item.ReplaceToken && !item.Learned, "short date format " token " " index)
         }
     }
     for limit in [1, 2, 3, 4, 5, 9] {
         items := DateItems("11/03", stamp, [], limit)
-        Assert(items.Length = Min(limit, 8), "short date count without identical candidate and limit " limit)
+        Assert(items.Length = limit, "short date count without identical candidate and limit " limit)
         for index, item in items
-            Assert(item.Word == shortFormats[index + (index >= 4)], "short date order with limit " limit " " index)
+            Assert(item.Word == shortFormats[index + (index >= 7)], "short date order with limit " limit " " index)
     }
     Assert(DateItems("12", "20261203143508")[2].Word == "12/12(土)", "month and day with weekday ranks second")
     counts := Map("md-slash", 9, "ymd-compact", 3, "ymd-hyphen", 2, "md-slash-weekday", 2)
-    items := DateItems("11/03", stamp, [], 3, counts)
-    Assert(items.Length = 3 && items[1].Word == "20261103" && items[2].Word == "11/03(火)"
-        && items[3].Word == "2026-11-03", "date counts rank before the limit, skip identical text and keep the default tie order")
+    items := DateItems("11/03", stamp, [], 6, counts)
+    Assert(items.Length = 6 && items[1].Word == "20261103" && items[2].Word == "11/03(火)"
+        && items[3].Word == "2026-11-03" && items[6].Word == "2026/11/03",
+        "date counts rank within groups before the limit, skip identical text and keep the default tie order")
     learned := Map("md-slash-weekday", 1)
     Assert(DateItems("/12", "20261203143508", [], 1, learned)[1].Word == "12/12(土)"
         && DateItems("12/13", "20261203143508", [], 1, learned)[1].Word == "12/13(日)",
         "one format ID ranks different dates from both short input forms")
     ids := Map()
-    for item in DateItems("3", stamp)
+    for item in DateItems("3", stamp, [], 10)
         ids[item.FormatId] := true
-    Assert(ids.Count = 9 && !DateItems("today", stamp, [], 1, counts)[1].HasOwnProp("FormatId")
-        && !DateItems("2026/11/03", stamp, [], 1, counts)[1].HasOwnProp("FormatId"),
-        "short dates have distinct format IDs and other fixed dates need none")
+    Assert(ids.Count = 10 && DateItems("today", stamp, [], 1, counts)[1].FormatId == "ymd-compact"
+        && !DateItems("2026-11-03", stamp, [], 1, counts)[1].HasOwnProp("FormatId"),
+        "shared dates have distinct format IDs and the original nonstandard append has none")
     for token in ["0", "32", "31", "/", "/0", "/31", "/32", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
         "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", ";D", ";date"]
         Assert(!DateItems(token, stamp).Length, "invalid or incomplete date " token)
@@ -380,21 +396,19 @@ CheckDateTime() {
     Assert(DateItems("/29", "20240229143508")[1].Word == "2024/02/29(木)", "slash day valid in leap month")
     Assert(!DateItems("/29", "20260228143508").Length, "slash day invalid in a common February")
     Assert(DateItems("2/29", "20240229143508")[1].Word == "2024/02/29(木)", "short leap day valid this year")
-    words := Engine.Search("yes")
-    Assert(words.Length >= 5, "dictionary candidates exist for yes")
+    words := Engine.Search("ka")
+    Assert(words.Length, "dictionary candidates exist for ka")
     for limit in [1, 2, 3, 4, 5, 9] {
-        dates := DateItems("yes", stamp, words, limit)
-        Assert(dates.Length = limit && dates[1].Word == "2026/11/28(土)", "date first with candidate limit " limit)
-        if limit > 1 {
-            next := Min(limit - 1, 4) + 1
-            Assert(dates[next] = words[1], "reserved dictionary rank with candidate limit " limit)
-            for index, item in words {
-                if next + index - 1 > limit
-                    break
-                Assert(dates[next + index - 1] = item, "remaining dictionary order with candidate limit " limit)
-            }
-        }
+        initial := Min(limit, 5)
+        dates := DateItems("ka", december, words, limit, false, initial)
+        Assert(dates.Length = limit && dates[1].Word == shared[1], "date first with candidate limit " limit)
+        if limit > 1
+            Assert(dates[initial] = words[1], "dictionary candidate appears in the initial rows " limit)
     }
+    dates := DateItems("ka", december, words, 9, false, 5)
+    Assert(dates[6].Word == shared[5] && dates[9].Word == shared[8], "remaining dates stay ordered after the dictionary row")
+    dates := DateItems("ka", december, words, 3, false, 1)
+    Assert(dates[1].Word == shared[1] && dates[3] = words[1], "one initial row shows the first date before expansion")
     for entry in [["date 29", " ", "29"], ["予定：3", "、", "3"], ["label:3", "。", "3"],
         ["予定3", "", "3"], ["かな03", "、", "03"], ["スケジュールー29", "）", "29"],
         ["予定3", "件", "3"], ["予定/03", "か", "/03"], ["対応11/20", "ま", "11/20"],
@@ -520,9 +534,9 @@ CheckDateFormatUsage() {
     }
 }
 
-DateItems(token, stamp, words := unset, limit := 9, counts := false) {
+DateItems(token, stamp, words := unset, limit := 9, counts := false, initial := 0) {
     date := EacDateTimeSuggestions.Describe(token)
-    return date ? EacDateTimeSuggestions.Candidates(date, token, stamp, words ?? [], limit, counts) : []
+    return date ? EacDateTimeSuggestions.Candidates(date, token, stamp, words ?? [], limit, counts, initial) : []
 }
 
 Assert(condition, description) {

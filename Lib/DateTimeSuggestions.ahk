@@ -14,8 +14,11 @@ class EacDateTimeSuggestions {
         if token != "" && token == StrLower(token) {
             switch token {
                 case "today", ";d": return {Kind: "Day", Offset: 0}
-                case "tom", "tomorrow": return {Kind: "Day", Offset: 1}
-                case "yes", "yesterday": return {Kind: "Day", Offset: -1}
+                case "tom", "tomorrow", "asu": return {Kind: "Day", Offset: 1}
+                case "asatte": return {Kind: "Day", Offset: 2}
+                case "siasatte": return {Kind: "Day", Offset: 3}
+                case "yes", "yesterday", "kinou": return {Kind: "Day", Offset: -1}
+                case "ototoi": return {Kind: "Day", Offset: -2}
                 case "now": return {Kind: "Now"}
                 case ";t": return {Kind: "Time"}
                 case ";dt": return {Kind: "DateTime"}
@@ -113,17 +116,21 @@ class EacDateTimeSuggestions {
             && this.MatchesTyped({Before: text, After: ""}, earlier[2], text)
     }
 
-    static Candidates(date, token, now, words, limit, formatCounts := false) {
+    static HasDateFormats(date) => date.Kind = "Typed" || date.Kind = "Day" || date.Kind = "Weekday"
+
+    static Candidates(date, token, now, words, limit, formatCounts := false, initialLimit := 0) {
         typed := date.Kind = "Typed"
-        replace := !typed || date.HasOwnProp("Short")
-        if typed && replace {
-            stamp := this.TypedStamp(date, now)
-            formats := stamp = "" ? [] : this.ShortFormats(stamp, formatCounts)
-        } else if date.Kind = "Day" || date.Kind = "Weekday" {
-            formats := this.RelativeFormats(date, now, formatCounts)
+        dateFormats := this.HasDateFormats(date)
+        formats := []
+        if dateFormats {
+            stamp := this.DateStamp(date, now)
+            if stamp != "" {
+                formats := this.DateFormats(stamp, formatCounts)
+                if typed && !date.HasOwnProp("Short")
+                    this.PrioritizeTypedFormat(formats, token this.WeekdaySuffix(stamp))
+            }
         } else {
-            formats := []
-            for value in this.FixedValues(date, token, now)
+            for value in this.TimeValues(date, now)
                 formats.Push({Word: value})
         }
         reserveWord := words.Length && limit > 1
@@ -133,48 +140,46 @@ class EacDateTimeSuggestions {
                 continue
             if items.Length >= limit - (reserveWord ? 1 : 0)
                 break
-            item.Translation := typed ? (replace ? "日付" : "曜日") : "日時"
+            if !item.HasOwnProp("ReplaceToken")
+                item.ReplaceToken := true
+            item.Translation := typed ? (item.ReplaceToken ? "日付" : "曜日") : "日時"
             item.Learned := false
-            item.DateToken := token, item.TypedDate := typed, item.ReplaceToken := replace
+            item.DateToken := token, item.TypedDate := typed
             items.Push(item)
         }
-        for word in words {
-            if items.Length >= limit
-                break
-            items.Push(word)
+        ; Keep the first date at row one for the application's date checks.
+        wordIndex := 1
+        if dateFormats && reserveWord && initialLimit > 1 && items.Length >= initialLimit {
+            items.InsertAt(initialLimit, words[wordIndex])
+            wordIndex += 1
+        }
+        while wordIndex <= words.Length && items.Length < limit {
+            items.Push(words[wordIndex])
+            wordIndex += 1
         }
         return items
     }
 
-    static RelativeFormats(date, now, counts) {
-        weekdayShortcut := date.Kind = "Weekday"
-        offset := weekdayShortcut ? Mod(date.Day - Integer(FormatTime(now, "WDay")) + 6, 7) + 1 : date.Offset
-        stamp := DateAdd(now, offset, "Days")
-        year := SubStr(stamp, 1, 4), month := SubStr(stamp, 5, 2), day := SubStr(stamp, 7, 2)
-        monthNumber := Integer(month), dayNumber := Integer(day)
-        weekday := this.WeekdaySuffix(stamp)
-        slash := this.SlashDate(stamp) weekday
-        hyphen := year "-" month "-" day
-        compact := SubStr(stamp, 1, 8)
-        japanese := year "年" monthNumber "月" dayNumber "日"
-        if !weekdayShortcut
-            return [{Word: slash}, {Word: hyphen}, {Word: compact}, {Word: japanese}]
-
-        ; The weekday prefix keeps usage separate from directly typed dates.
-        formats := [
-            {FormatId: "weekday-ymd-slash-weekday", Word: slash},
-            {FormatId: "weekday-md-slash-weekday", Word: monthNumber "/" dayNumber weekday},
-            {FormatId: "weekday-ymd-hyphen", Word: hyphen},
-            {FormatId: "weekday-ymd-compact", Word: compact},
-            {FormatId: "weekday-ymd-japanese", Word: japanese}]
-        return this.RankFormats(formats, counts)
+    static DateStamp(date, now) {
+        if date.Kind = "Typed"
+            return this.TypedStamp(date, now)
+        offset := date.Kind = "Weekday" ? Mod(date.Day - Integer(FormatTime(now, "WDay")) + 6, 7) + 1 : date.Offset
+        return DateAdd(now, offset, "Days")
     }
 
-    static FixedValues(date, token, now) {
-        if date.Kind = "Typed" {
-            stamp := this.TypedStamp(date, now)
-            return stamp = "" ? [] : [token this.WeekdaySuffix(stamp)]
+    static PrioritizeTypedFormat(formats, value) {
+        original := {Word: value}
+        for index, item in formats {
+            if item.Word == value {
+                original := formats.RemoveAt(index)
+                break
+            }
         }
+        original.ReplaceToken := false
+        formats.InsertAt(1, original)
+    }
+
+    static TimeValues(date, now) {
         hour := SubStr(now, 9, 2), minute := SubStr(now, 11, 2)
         time := hour ":" minute
         if date.Kind = "Time"
@@ -187,22 +192,27 @@ class EacDateTimeSuggestions {
         return [iso " " time, slash " " time, compact, iso "_" hour "-" minute]
     }
 
-    static ShortFormats(stamp, counts) {
+    static DateFormats(stamp, counts) {
         slash := this.SlashDate(stamp)
         monthDay := SubStr(slash, 6)
         compact := SubStr(stamp, 1, 8)
         weekday := this.WeekdaySuffix(stamp)
-        formats := [
+        japanese := SubStr(stamp, 1, 4) "年" Integer(SubStr(stamp, 5, 2)) "月" Integer(SubStr(stamp, 7, 2)) "日"
+        basic := [
             {FormatId: "ymd-slash-weekday", Word: slash weekday},
             {FormatId: "md-slash-weekday", Word: monthDay weekday},
+            {FormatId: "ymd-hyphen", Word: StrReplace(slash, "/", "-")},
+            {FormatId: "ymd-compact", Word: compact},
+            {FormatId: "ymd-japanese", Word: japanese}]
+        additional := [
             {FormatId: "ymd-slash", Word: slash},
             {FormatId: "md-slash", Word: monthDay},
             {FormatId: "ymd-underscore", Word: StrReplace(slash, "/", "_")},
-            {FormatId: "ymd-compact", Word: compact},
             {FormatId: "md-underscore", Word: StrReplace(monthDay, "/", "_")},
-            {FormatId: "md-compact", Word: SubStr(compact, 5)},
-            {FormatId: "ymd-hyphen", Word: StrReplace(slash, "/", "-")}]
-        return this.RankFormats(formats, counts)
+            {FormatId: "md-compact", Word: SubStr(compact, 5)}]
+        formats := this.RankFormats(basic, counts)
+        formats.Push(this.RankFormats(additional, counts)*)
+        return formats
     }
 
     static RankFormats(formats, counts) {
@@ -210,15 +220,18 @@ class EacDateTimeSuggestions {
             return formats
         sorted := []
         for item in formats {
-            uses := counts.Get(item.FormatId, 0)
+            uses := this.FormatUses(counts, item.FormatId)
             index := sorted.Length + 1
             ; Keep the default order when the usage counts are equal.
-            while index > 1 && uses > counts.Get(sorted[index - 1].FormatId, 0)
+            while index > 1 && uses > this.FormatUses(counts, sorted[index - 1].FormatId)
                 index -= 1
             sorted.InsertAt(index, item)
         }
         return sorted
     }
+
+    ; Rank with legacy weekday counts without copying them into the shared IDs.
+    static FormatUses(counts, id) => counts.Get(id, 0) + counts.Get("weekday-" id, 0)
 
     static TypedStamp(date, now) {
         year := date.HasOwnProp("Short") ? Integer(SubStr(now, 1, 4)) : date.Year
