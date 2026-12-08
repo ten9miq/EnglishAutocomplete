@@ -189,6 +189,7 @@ class EacApplication {
         continuing := (this.Visible || this.NavigationPending) && this.Target && !dateCandidate
             && RegExMatch(text, "^[A-Za-z0-9_'.-]+$")
             && !EacDateTimeSuggestions.Describe(this.Tracker.Word text)
+            && !EacDateTimeSuggestions.Describe(EacDateTimeSuggestions.AliasToken(this.Tracker.DateAliasTail text))
         this.ClearSelection()
         this.QueuedNavigation := [], this.QueuedAccept := false
         this.TextRetryAt := 0
@@ -561,6 +562,7 @@ class EacApplication {
         if this.ImeRecovery && this.PollImeRecovery()
             return
         if this.Tracker.Word = "" && this.Tracker.DateRun = "" && !this.Visible && !this.Pending.Length
+            && !EacDateTimeSuggestions.Describe(EacDateTimeSuggestions.AliasToken(this.Tracker.DateAliasTail))
             return ; no caret or UIA work while idle
         emptyDate := this.NoDateCandidate
         if emptyDate && emptyDate.Generation = this.Tracker.Generation
@@ -732,7 +734,8 @@ class EacApplication {
             word := appended ? this.Tracker.Word : prefix
             wordPrefix := StrLen(word) >= this.Config.MinLength && EacSuggestionEngine.ValidPrefix(word)
             numericDate := this.Tracker.DateRun != ""
-            dateToken := numericDate ? EacDateTimeSuggestions.ObservedTypedToken(snapshot.Field, this.Tracker.DateRun) : prefix
+            dateToken := numericDate ? EacDateTimeSuggestions.ObservedTypedToken(snapshot.Field, this.Tracker.DateRun)
+                : EacDateTimeSuggestions.AliasToken(prefix != "" ? prefix : this.Tracker.DateAliasTail)
             date := EacDateTimeSuggestions.Describe(dateToken)
             ; A provider can briefly include obsolete text to the left of the
             ; observed keys. Do not cache a negative result for a longer token.
@@ -1403,7 +1406,9 @@ class EacApplication {
     }
 
     DateInputMatches(field, item) {
-        observed := item.TypedDate ? EacDateTimeSuggestions.ObservedTypedToken(field, this.Tracker.DateRun) : this.Tracker.Word
+        word := this.Tracker.Word
+        observed := item.TypedDate ? EacDateTimeSuggestions.ObservedTypedToken(field, this.Tracker.DateRun)
+            : EacDateTimeSuggestions.AliasToken(word != "" ? word : this.Tracker.DateAliasTail)
         return item.DateToken == observed && EacDateTimeSuggestions.Matches(field, observed, item.TypedDate, this.Tracker.Word)
     }
     WordInputMatches(field, target) {

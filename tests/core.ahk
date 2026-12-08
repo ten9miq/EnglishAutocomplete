@@ -280,7 +280,7 @@ CheckDateTime() {
     stamp := "20261129143508"
     dayFormats := ["2026/11/29(日)", "11/29(日)", "2026-11-29", "20261129", "2026年11月29日",
         "2026/11/29", "11/29", "2026_11_29", "11_29"]
-    for entry in [["today", dayFormats], [";d", dayFormats], [";t", ["14:35", "14:35:08"]],
+    for entry in [["today", dayFormats], ["kyo", dayFormats], [";d", dayFormats], [";t", ["14:35", "14:35:08"]],
         ["now", ["14:35", "2026-11-29 14:35", "2026/11/29(日) 14:35", "20261129_1435"]],
         [";dt", ["2026-11-29 14:35", "2026/11/29(日) 14:35", "20261129_1435", "2026-11-29_14-35"]]] {
         items := DateItems(entry[1], stamp)
@@ -322,7 +322,7 @@ CheckDateTime() {
     }
     december := "20271206143508"
     for entry in [["asu", "12/07(火)"], ["asatte", "12/08(水)"], ["siasatte", "12/09(木)"],
-        ["kinou", "12/05(日)"], ["ototoi", "12/04(土)"]] {
+        ["kinou", "12/05(日)"], ["kino", "12/05(日)"], ["ototoi", "12/04(土)"]] {
         items := DateItems(entry[1], december)
         Assert(items.Length = 9 && items[2].Word == entry[2], "relative reading " entry[1])
     }
@@ -390,7 +390,7 @@ CheckDateTime() {
         && !DateItems("2026-11-03", stamp, [], 1, counts)[1].HasOwnProp("FormatId"),
         "shared dates have distinct format IDs and the original nonstandard append has none")
     for token in ["0", "32", "31", "/", "/0", "/31", "/32", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
-        "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", ";D", ";date"]
+        "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", "Kyo", ";D", ";date"]
         Assert(!DateItems(token, stamp).Length, "invalid or incomplete date " token)
     Assert(DateItems("/30", stamp)[1].Word == "2026/11/30(月)", "last day of the current month")
     Assert(DateItems("/29", "20240229143508")[1].Word == "2024/02/29(木)", "slash day valid in leap month")
@@ -452,8 +452,15 @@ CheckDateTime() {
     }
     Assert(EacDateTimeSuggestions.Matches({Before: "test/3", After: "確認"}, "/3", true, "/3"),
         "an explicit slash day may follow an existing ASCII label")
-    Assert(!EacDateTimeSuggestions.Matches({Before: "（today", After: "）"}, "today", false),
-        "relative date requires an independent token")
+    for left in ["", "予定 ", "予定", "（", "=>", "→", "予定:", "予定，"]
+        Assert(EacDateTimeSuggestions.Matches({Before: left "today", After: " tail"}, "today", false),
+            "relative date accepts a preceding boundary " left)
+    for left in ["test", "test_", "test-", "test.", "std::", "https://example/→", "C:/folder name予定"]
+        Assert(!EacDateTimeSuggestions.Matches({Before: left "today", After: ""}, "today", false),
+            "relative date refuses a preceding identifier or path " left)
+    for right in ["）", "確認", "x"]
+        Assert(!EacDateTimeSuggestions.Matches({Before: "（today", After: right}, "today", false),
+            "relative date still requires an empty or spaced right boundary " right)
     Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "（/03", After: "）"}, "3") == "/03",
         "a numeric suffix can restore the preceding slash and zero")
     Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "11/3", After: ""}, "3") == "11/3",
@@ -471,6 +478,15 @@ CheckDateTime() {
     tracker.Reset()
     tracker.Feed("text;d", "date")
     Assert(tracker.Blocked, "semicolon in an existing word does not start the shortcut")
+    Assert(EacDateTimeSuggestions.AliasToken(tracker.DateAliasTail) == ";d"
+        && !EacDateTimeSuggestions.Matches({Before: "text;d", After: ""}, ";d", false),
+        "a semicolon shortcut still needs a boundary before the semicolon")
+    tracker.Feed("（kyox", "date")
+    tracker.Backspace()
+    Assert(EacDateTimeSuggestions.AliasToken(tracker.DateAliasTail) == "kyo",
+        "date alias tracking keeps the observed letters after punctuation and Backspace")
+    tracker.Reset()
+    tracker.Feed("text;d", "date")
     tracker.Feed("（/31", "date")
     Assert(tracker.Blocked && tracker.DateRun == "/31", "numeric tracking continues when word tracking is blocked")
     tracker.Backspace()

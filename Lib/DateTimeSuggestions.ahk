@@ -13,11 +13,11 @@ class EacDateTimeSuggestions {
     static Describe(token) {
         if token != "" && token == StrLower(token) {
             switch token {
-                case "today", ";d": return {Kind: "Day", Offset: 0}
+                case "today", "kyo", ";d": return {Kind: "Day", Offset: 0}
                 case "tom", "tomorrow", "asu": return {Kind: "Day", Offset: 1}
                 case "asatte": return {Kind: "Day", Offset: 2}
                 case "siasatte": return {Kind: "Day", Offset: 3}
-                case "yes", "yesterday", "kinou": return {Kind: "Day", Offset: -1}
+                case "yes", "yesterday", "kinou", "kino": return {Kind: "Day", Offset: -1}
                 case "ototoi": return {Kind: "Day", Offset: -2}
                 case "now": return {Kind: "Now"}
                 case ";t": return {Kind: "Time"}
@@ -41,6 +41,9 @@ class EacDateTimeSuggestions {
         return false
     }
 
+    static AliasToken(observed) =>
+        RegExMatch(observed, "(?:;dt?|;t|[A-Za-z]+)\z", &alias) ? alias[0] : ""
+
     static ObservedTypedToken(field, observed) {
         if !field || observed = "" || !RegExMatch(field.Before, "[0-9/-]+\z", &run)
             return ""
@@ -53,11 +56,21 @@ class EacDateTimeSuggestions {
     static Matches(field, token, typed, observedWord := "") {
         if typed
             return this.MatchesTyped(field, token, observedWord)
-        if !EacFieldGuard.Matches(field, token)
+        if !field || token = "" || (field.After != "" && !RegExMatch(SubStr(field.After, 1, 1), "^\s$"))
             return false
         offset := StrLen(field.Before) - StrLen(token)
-        return (offset = 0 || RegExMatch(SubStr(field.Before, offset, 1), "^\s$"))
-            && (field.After = "" || RegExMatch(SubStr(field.After, 1, 1), "^\s$"))
+        if offset < 0 || !(SubStr(field.Before, offset + 1) == token)
+            return false
+        previous := SubStr(field.Before, offset, 1)
+        if offset = 0 || RegExMatch(previous, "^\s$")
+            return true
+        ; Japanese text and punctuation can start an alias. Keep separators
+        ; used in identifiers, addresses or paths inside their tokens.
+        if !RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー\p{P}\p{S}]$")
+            || RegExMatch(previous, "^[\p{Pc}./\\@'-]$")
+            return false
+        RegExMatch(SubStr(field.Before, 1, offset), "[^\r\n]*\z", &line)
+        return SubStr(line[0], -2) != "::" && !EacFieldGuard.HasPathMarker(line[0])
     }
 
     static MatchesTyped(field, token, observedWord := "") {

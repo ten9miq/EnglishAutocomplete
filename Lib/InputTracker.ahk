@@ -4,13 +4,14 @@ class EacInputTracker {
     Word := ""
     DateRun := ""
     DateTail := ""
+    DateAliasTail := ""
     ContextKey := ""
     Generation := 0
     Learned := false
     Blocked := false
 
     Reset() {
-        this.Word := "", this.DateRun := "", this.DateTail := ""
+        this.Word := "", this.DateRun := "", this.DateTail := "", this.DateAliasTail := ""
         this.ContextKey := "", this.Learned := false, this.Blocked := false
         this.Generation += 1
     }
@@ -20,6 +21,7 @@ class EacInputTracker {
             this.Reset(), this.ContextKey := contextKey
         ; Preserve deletion distances without retaining the surrounding text.
         this.SetDateTail(SubStr(this.DateTail RegExReplace(text, "[^0-9/-]", " "), -64))
+        this.DateAliasTail := LTrim(SubStr(this.DateAliasTail RegExReplace(text, "[^A-Za-z;]", " "), -64), " ")
         completed := []
         loop parse text {
             character := A_LoopField
@@ -41,8 +43,9 @@ class EacInputTracker {
 
     Backspace() {
         this.SetDateTail(SubStr(this.DateTail, 1, -1))
+        this.DateAliasTail := SubStr(this.DateAliasTail, 1, -1)
         if this.Blocked || this.Word = "" {
-            if this.DateTail = "" {
+            if this.DateTail = "" && this.DateAliasTail = "" {
                 this.Reset()
                 return
             }

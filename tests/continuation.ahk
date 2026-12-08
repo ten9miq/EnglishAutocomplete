@@ -368,6 +368,7 @@ CheckDateRanking(app, user, bindings) {
         }
         CheckWeekdayAliases(app, bindings)
         CheckWeekdayRanking(app, user, bindings)
+        CheckEmbeddedDateAliases(app, bindings)
         CheckFastNumberedDate(app, bindings)
         CheckAppendedWord(app, bindings)
         CheckAppendedUia(app, bindings)
@@ -376,6 +377,32 @@ CheckDateRanking(app, user, bindings) {
         app.DeleteProp("Commit")
         app.NativeField := false
     }
+}
+
+CheckEmbeddedDateAliases(app, bindings) {
+    global DateFixtureKeys
+    for entry in [["", "kyo", true], ["予定", "kyo", false], ["日本語", "kyo", true], ["→", "kyo", true],
+        ["日本語", "today", true], ["（", "today", true], ["=>", "today", true], ["予定：", "ka", false],
+        ["予定:", ";d", true], ["（", ";dt", true], ["予定", "kino", true], ["予定", "kinou", true]] {
+        app.Begin(), app.Reset()
+        left := entry[1], token := entry[2]
+        if entry[3] && left != ""
+            app.OnChar(0, left)
+        app.OnChar(0, token), app.Before := left token, app.After := " tail", app.Refresh()
+        Assert(app.Visible && app.Items[1].DateToken == token, "date alias preview " left token)
+        expected := "{Backspace " StrLen(token) "}{Text}" app.Items[1].Word
+        DateFixtureKeys := ""
+        app.Action(bindings["tab"])
+        Assert(app.Commit() && DateFixtureKeys == expected, "date alias replaces only its own letters " left token)
+    }
+    for text in ["testtoday", "test_today", "test-kyo", "test;d", "www.example.test/→today", "予定Kyo"] {
+        PreviewRankedDate(app, text, false)
+        Assert(!app.Visible || !app.DateCandidate(), "identifier or uppercase text offers no date " text)
+    }
+    PreviewRankedDate(app, "（kyo", false)
+    app.Action(bindings["tab"])
+    app.After := "）", DateFixtureKeys := ""
+    Assert(!app.Commit() && DateFixtureKeys == "", "changed right boundary prevents a selected alias from being replaced")
 }
 
 CheckFastNumberedDate(app, bindings) {
