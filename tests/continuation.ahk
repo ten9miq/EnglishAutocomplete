@@ -383,19 +383,27 @@ CheckEmbeddedDateAliases(app, bindings) {
     global DateFixtureKeys
     for entry in [["", "kyo", true], ["予定", "kyo", false], ["日本語", "kyo", true], ["→", "kyo", true],
         ["日本語", "today", true], ["（", "today", true], ["=>", "today", true], ["予定：", "ka", false],
-        ["予定:", ";d", true], ["（", ";dt", true], ["予定", "kino", true], ["予定", "kinou", true]] {
+        ["予定:", ";d", true], ["（", ";dt", true], ["予定", "kino", true], ["予定", "kinou", true],
+        ["", ":t", false, 2], ["時刻", ":t", true, 3], ["→", ":t", true, 6], ["（", ";t", true, 6]] {
         app.Begin(), app.Reset()
         left := entry[1], token := entry[2]
         if entry[3] && left != ""
             app.OnChar(0, left)
         app.OnChar(0, token), app.Before := left token, app.After := " tail", app.Refresh()
         Assert(app.Visible && app.Items[1].DateToken == token, "date alias preview " left token)
-        expected := "{Backspace " StrLen(token) "}{Text}" app.Items[1].Word
+        selected := entry.Length = 4 ? entry[4] : 1
+        if selected = 6
+            Assert(app.Items.Length = 6 && app.CandidateCount() = 5, "time alias initially shows five of six formats")
+        expected := "{Backspace " StrLen(token) "}{Text}" app.Items[selected].Word
         DateFixtureKeys := ""
-        app.Action(bindings["tab"])
+        Loop selected
+            app.Action(bindings["tab"])
+        if selected = 6
+            Assert(app.Selected = 6 && app.CandidateCount() = 6, "Tab can select the sixth time format")
         Assert(app.Commit() && DateFixtureKeys == expected, "date alias replaces only its own letters " left token)
     }
-    for text in ["testtoday", "test_today", "test-kyo", "test;d", "www.example.test/→today", "予定Kyo"] {
+    for text in ["testtoday", "test_today", "test-kyo", "test;d", "www.example.test/→today", "予定Kyo",
+        "prefix:t", "std::t", "www.example.test/→:t"] {
         PreviewRankedDate(app, text, false)
         Assert(!app.Visible || !app.DateCandidate(), "identifier or uppercase text offers no date " text)
     }

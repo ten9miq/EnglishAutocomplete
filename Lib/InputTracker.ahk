@@ -21,7 +21,7 @@ class EacInputTracker {
             this.Reset(), this.ContextKey := contextKey
         ; Preserve deletion distances without retaining the surrounding text.
         this.SetDateTail(SubStr(this.DateTail RegExReplace(text, "[^0-9/-]", " "), -64))
-        this.DateAliasTail := LTrim(SubStr(this.DateAliasTail RegExReplace(text, "[^A-Za-z;]", " "), -64), " ")
+        this.DateAliasTail := LTrim(SubStr(this.DateAliasTail RegExReplace(text, "[^A-Za-z;:]", " "), -64), " ")
         completed := []
         loop parse text {
             character := A_LoopField

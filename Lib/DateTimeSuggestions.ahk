@@ -20,7 +20,7 @@ class EacDateTimeSuggestions {
                 case "yes", "yesterday", "kinou", "kino": return {Kind: "Day", Offset: -1}
                 case "ototoi": return {Kind: "Day", Offset: -2}
                 case "now": return {Kind: "Now"}
-                case ";t": return {Kind: "Time"}
+                case ";t", ":t": return {Kind: "Time"}
                 case ";dt": return {Kind: "DateTime"}
             }
             if this.Weekdays.Has(token)
@@ -42,7 +42,7 @@ class EacDateTimeSuggestions {
     }
 
     static AliasToken(observed) =>
-        RegExMatch(observed, "(?:;dt?|;t|[A-Za-z]+)\z", &alias) ? alias[0] : ""
+        RegExMatch(observed, "(?:;dt?|[;:]t|[A-Za-z]+)\z", &alias) ? alias[0] : ""
 
     static ObservedTypedToken(field, observed) {
         if !field || observed = "" || !RegExMatch(field.Before, "[0-9/-]+\z", &run)
@@ -70,7 +70,7 @@ class EacDateTimeSuggestions {
             || RegExMatch(previous, "^[\p{Pc}./\\@'-]$")
             return false
         RegExMatch(SubStr(field.Before, 1, offset), "[^\r\n]*\z", &line)
-        return SubStr(line[0], -2) != "::" && !EacFieldGuard.HasPathMarker(line[0])
+        return !InStr(SubStr(line[0], -2) SubStr(token, 1, 1), "::") && !EacFieldGuard.HasPathMarker(line[0])
     }
 
     static MatchesTyped(field, token, observedWord := "") {
@@ -195,8 +195,16 @@ class EacDateTimeSuggestions {
     static TimeValues(date, now) {
         hour := SubStr(now, 9, 2), minute := SubStr(now, 11, 2)
         time := hour ":" minute
-        if date.Kind = "Time"
-            return [time, time ":" SubStr(now, 13, 2)]
+        if date.Kind = "Time" {
+            hour24 := Integer(hour)
+            hour12 := Mod(hour24 + 11, 12) + 1
+            second := SubStr(now, 13, 2)
+            periodEnglish := hour24 < 12 ? "AM" : "PM"
+            periodJapanese := hour24 < 12 ? "午前" : "午後"
+            english := periodEnglish " " hour12 ":" minute
+            japanese := periodJapanese hour12 "時" minute "分"
+            return [time, time ":" second, english, english ":" second, japanese, japanese second "秒"]
+        }
         iso := SubStr(now, 1, 4) "-" SubStr(now, 5, 2) "-" SubStr(now, 7, 2)
         slash := this.SlashDate(now) this.WeekdaySuffix(now)
         compact := SubStr(now, 1, 8) "_" hour minute

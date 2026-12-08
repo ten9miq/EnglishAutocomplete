@@ -280,7 +280,8 @@ CheckDateTime() {
     stamp := "20261129143508"
     dayFormats := ["2026/11/29(日)", "11/29(日)", "2026-11-29", "20261129", "2026年11月29日",
         "2026/11/29", "11/29", "2026_11_29", "11_29"]
-    for entry in [["today", dayFormats], ["kyo", dayFormats], [";d", dayFormats], [";t", ["14:35", "14:35:08"]],
+    timeFormats := ["14:35", "14:35:08", "PM 2:35", "PM 2:35:08", "午後2時35分", "午後2時35分08秒"]
+    for entry in [["today", dayFormats], ["kyo", dayFormats], [";d", dayFormats], [":t", timeFormats], [";t", timeFormats],
         ["now", ["14:35", "2026-11-29 14:35", "2026/11/29(日) 14:35", "20261129_1435"]],
         [";dt", ["2026-11-29 14:35", "2026/11/29(日) 14:35", "20261129_1435", "2026-11-29_14-35"]]] {
         items := DateItems(entry[1], stamp)
@@ -288,6 +289,14 @@ CheckDateTime() {
         for n, expected in entry[2]
             Assert(items[n].Word == expected && items[n].ReplaceToken && !items[n].Learned, "date format " entry[1] " " n)
     }
+    for entry in [[";t", "000508", "AM 12:05", "午前12時05分"], [":t", "090508", "AM 9:05", "午前9時05分"],
+        [":t", "120508", "PM 12:05", "午後12時05分"]] {
+        items := DateItems(entry[1], "20261129" entry[2])
+        Assert(items[3].Word == entry[3] && items[4].Word == entry[3] ":08"
+            && items[5].Word == entry[4] && items[6].Word == entry[4] "08秒", "12-hour time formats " entry[2])
+    }
+    limited := DateItems(":t", stamp, [], 5)
+    Assert(limited.Length = 5 && limited[5].Word == "午後2時35分", "configured limit still caps time formats")
     for token in ["tom", "tomorrow"]
         Assert(DateItems(token, "20261231235959")[1].Word == "2027/01/01(金)", "tomorrow across year " token)
     for token in ["yes", "yesterday"]
