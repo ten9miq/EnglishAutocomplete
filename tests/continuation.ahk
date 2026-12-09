@@ -384,14 +384,18 @@ CheckEmbeddedDateAliases(app, bindings) {
     for entry in [["", "kyo", true], ["予定", "kyo", false], ["日本語", "kyo", true], ["→", "kyo", true],
         ["日本語", "today", true], ["（", "today", true], ["=>", "today", true], ["予定：", "ka", false],
         ["予定:", ";d", true], ["（", ";dt", true], ["予定", "kino", true], ["予定", "kinou", true],
-        ["", ":t", false, 2], ["時刻", ":t", true, 3], ["→", ":t", true, 6], ["（", ";t", true, 6]] {
+        ["", ":t", false, 2], ["時刻", ":t", true, 3], ["→", ":t", true, 6], ["（", ";t", true, 6],
+        ["予定", "today", false, 1, "です"], ["（", "today", false, 1, "）"], ["記録", "now", true, 1, "、"],
+        ["（", ";dt", true, 1, "）"], ["時刻", ":t", false, 6, "です"]] {
         app.Begin(), app.Reset()
         left := entry[1], token := entry[2]
         if entry[3] && left != ""
             app.OnChar(0, left)
-        app.OnChar(0, token), app.Before := left token, app.After := " tail", app.Refresh()
+        app.OnChar(0, token)
+        app.Before := left token, app.After := entry.Length >= 5 ? entry[5] : " tail"
+        app.Refresh()
         Assert(app.Visible && app.Items[1].DateToken == token, "date alias preview " left token)
-        selected := entry.Length = 4 ? entry[4] : 1
+        selected := entry.Length >= 4 ? entry[4] : 1
         if selected = 6
             Assert(app.Items.Length = 6 && app.CandidateCount() = 5, "time alias initially shows five of six formats")
         expected := "{Backspace " StrLen(token) "}{Text}" app.Items[selected].Word
@@ -408,8 +412,10 @@ CheckEmbeddedDateAliases(app, bindings) {
         Assert(!app.Visible || !app.DateCandidate(), "identifier or uppercase text offers no date " text)
     }
     PreviewRankedDate(app, "（kyo", false)
+    app.After := "）", app.Refresh()
     app.Action(bindings["tab"])
-    app.After := "）", DateFixtureKeys := ""
+    Assert(app.Selected = 1, "a closing bracket allows selection of a date alias")
+    app.After := "x", DateFixtureKeys := ""
     Assert(!app.Commit() && DateFixtureKeys == "", "changed right boundary prevents a selected alias from being replaced")
 }
 

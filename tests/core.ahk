@@ -467,9 +467,12 @@ CheckDateTime() {
     for left in ["test", "test_", "test-", "test.", "std::", "https://example/→", "C:/folder name予定"]
         Assert(!EacDateTimeSuggestions.Matches({Before: left "today", After: ""}, "today", false),
             "relative date refuses a preceding identifier or path " left)
-    for right in ["）", "確認", "x"]
+    for right in ["です", "確認", "）", "」", "、次へ", "。", "→次", " "]
+        Assert(EacDateTimeSuggestions.Matches({Before: "（today", After: right}, "today", false),
+            "relative date accepts a prose boundary on the right " right)
+    for right in ["x", "1", "１", "_name", "-value", ".example", "@example", "/path", "://example"]
         Assert(!EacDateTimeSuggestions.Matches({Before: "（today", After: right}, "today", false),
-            "relative date still requires an empty or spaced right boundary " right)
+            "relative date refuses an identifier or URL continuation on the right " right)
     Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "（/03", After: "）"}, "3") == "/03",
         "a numeric suffix can restore the preceding slash and zero")
     Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "11/3", After: ""}, "3") == "11/3",

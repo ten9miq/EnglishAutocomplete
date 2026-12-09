@@ -56,7 +56,12 @@ class EacDateTimeSuggestions {
     static Matches(field, token, typed, observedWord := "") {
         if typed
             return this.MatchesTyped(field, token, observedWord)
-        if !field || token = "" || (field.After != "" && !RegExMatch(SubStr(field.After, 1, 1), "^\s$"))
+        if !field || token = ""
+            return false
+        after := SubStr(field.After, 1, 1)
+        ; Accept Japanese text and prose separators while keeping identifier
+        ; and URL continuations outside the alias boundary.
+        if after != "" && !RegExMatch(after, "^[\s\p{Han}\p{Hiragana}\p{Katakana}々ー\p{Pe}\p{Pf}、。！？；：，・,;!→⇒〜～]$")
             return false
         offset := StrLen(field.Before) - StrLen(token)
         if offset < 0 || !(SubStr(field.Before, offset + 1) == token)
