@@ -654,7 +654,7 @@ class EacUiaFieldProvider {
         }
     }
 
-    static Read(context, &retryTarget := false) {
+    static Read(context, &retryTarget := false, rightLimit := 1) {
         retryTarget := false
         if this.Busy
             return EacFieldGuard.Reject("TextChanged")
@@ -744,12 +744,12 @@ class EacUiaFieldProvider {
             this.Stage := 8
             if structural {
                 left := api.ConfinedRange(selection, element, 0, -128)
-                right := api.ConfinedRange(selection, element, 1, 1)
+                right := api.ConfinedRange(selection, element, 1, rightLimit)
             } else {
                 left := api.Out(selection, 3)
                 right := api.Out(selection, 3)
                 api.Move(left, 0, -128)
-                api.Move(right, 1, 1)
+                api.Move(right, 1, rightLimit)
                 api.Clamp(left, document), api.Clamp(right, document)
             }
             if api.Compare(left, 1, selection, 0) != 0 || api.Compare(right, 0, selection, 1) != 0
@@ -757,8 +757,8 @@ class EacUiaFieldProvider {
                 || (isDocument && (!api.RangeWithin(left, element) || !api.RangeWithin(right, element)))
                 return EacFieldGuard.Reject("UIARange")
             this.Stage := 9
-            before := api.Text(left, 129), after := api.Text(right, 2)
-            if StrLen(before) > 128 || StrLen(after) > 1
+            before := api.Text(left, 129), after := api.Text(right, rightLimit + 1)
+            if StrLen(before) > 128 || StrLen(after) > rightLimit
                 return EacFieldGuard.Reject("UIATextUnit")
             if structural && after = "" {
                 ; An empty clipped right range alone does not prove EOF (a
@@ -777,7 +777,7 @@ class EacUiaFieldProvider {
             this.Stage := 11
             verified := api.Selection(pattern)
             if api.Compare(selection, 0, verified, 0) != 0
-                || !(before == api.Text(left, 129)) || !(after == api.Text(right, 2))
+                || !(before == api.Text(left, 129)) || !(after == api.Text(right, rightLimit + 1))
                 return EacFieldGuard.Reject("TextChanged")
             if structural && (!api.RangeWithin(selection, element) || !api.RangeWithin(left, element)
                 || !api.RangeWithin(right, element) || (eofValue && !(api.Value(element) == eofValue.Text)))

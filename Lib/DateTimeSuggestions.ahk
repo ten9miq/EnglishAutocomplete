@@ -1,6 +1,7 @@
 #Requires AutoHotkey v2.0+
 
 class EacDateTimeSuggestions {
+    static RightContextLimit := 32
     static Weekdays := Map(
         "sun", 1, "niti", 1, "nichi", 1,
         "mon", 2, "getu", 2, "getsu", 2,
@@ -13,18 +14,22 @@ class EacDateTimeSuggestions {
     static Describe(token) {
         if token != "" && token == StrLower(token) {
             switch token {
-                case "today", "kyo", ";d": return {Kind: "Day", Offset: 0}
+                case ";d": return {Kind: "Day", Offset: 0}
+                case ";t", ":t": return {Kind: "Time"}
+                case ";dt": return {Kind: "DateTime"}
+            }
+            alias := this.IsMarkedAlias(token) ? SubStr(token, 2) : token
+            switch alias {
+                case "today", "kyo": return {Kind: "Day", Offset: 0}
                 case "tom", "tomorrow", "asu": return {Kind: "Day", Offset: 1}
                 case "asatte": return {Kind: "Day", Offset: 2}
                 case "siasatte": return {Kind: "Day", Offset: 3}
                 case "yes", "yesterday", "kinou", "kino": return {Kind: "Day", Offset: -1}
                 case "ototoi": return {Kind: "Day", Offset: -2}
                 case "now": return {Kind: "Now"}
-                case ";t", ":t": return {Kind: "Time"}
-                case ";dt": return {Kind: "DateTime"}
             }
-            if this.Weekdays.Has(token)
-                return {Kind: "Weekday", Day: this.Weekdays[token]}
+            if this.Weekdays.Has(alias)
+                return {Kind: "Weekday", Day: this.Weekdays[alias]}
         }
         if RegExMatch(token, "^/([0-9]{1,2})\z", &date)
             return {Kind: "Typed", Year: 0, Month: 0, Day: Integer(date[1]), Short: true, DayOnly: true}
@@ -34,6 +39,8 @@ class EacDateTimeSuggestions {
             return {Kind: "Typed", Year: Integer(date[1]), Month: Integer(date[3]), Day: Integer(date[4])}
         if RegExMatch(token, "^([0-9]{4})([0-9]{2})([0-9]{2})\z", &date)
             return {Kind: "Typed", Year: Integer(date[1]), Month: Integer(date[2]), Day: Integer(date[3])}
+        if RegExMatch(token, "^([0-9]{2})/([0-9]{1,2})/([0-9]{1,2})\z", &date)
+            return {Kind: "Typed", Year: 2000 + Integer(date[1]), Month: Integer(date[2]), Day: Integer(date[3]), TwoDigitYear: true}
         if RegExMatch(token, "^([0-9]{1,2})/([0-9]{1,2})\z", &date)
             return {Kind: "Typed", Year: 0, Month: Integer(date[1]), Day: Integer(date[2]), Short: true}
         if RegExMatch(token, "^[0-9]{1,2}\z")
@@ -42,7 +49,28 @@ class EacDateTimeSuggestions {
     }
 
     static AliasToken(observed) =>
-        RegExMatch(observed, "(?:;dt?|[;:]t|[A-Za-z]+)\z", &alias) ? alias[0] : ""
+        RegExMatch(observed, "[;:]?[A-Za-z]+\z", &alias) ? alias[0] : ""
+
+    static IsMarkedAlias(token) => RegExMatch(token, "^[;:]")
+
+    static ObservedAliasToken(field, observed) {
+        if !field
+            return ""
+        alias := this.AliasToken(observed)
+        actual := this.AliasToken(field.Before)
+        ; The marker may already be in the field, but the whole reading must
+        ; have been entered. Do not infer an alias from part of an English word.
+        if actual == alias || (this.IsMarkedAlias(actual) && SubStr(actual, 2) == alias)
+            return actual
+        return ""
+    }
+
+    static PlainAsciiAfter(after) {
+        ; A word must end inside the captured text, or at the end of a shorter
+        ; snapshot. Keep addresses, filenames and digit suffixes out.
+        return (StrLen(after) < this.RightContextLimit && RegExMatch(after, "^[A-Za-z]+\z"))
+            || RegExMatch(after, "^[A-Za-z]+[\s\p{Han}\p{Hiragana}\p{Katakana}々ー\p{Pe}\p{Pf}、。！？；，・,;!→⇒〜～]")
+    }
 
     static ObservedTypedToken(field, observed) {
         if !field || observed = "" || !RegExMatch(field.Before, "[0-9/-]+\z", &run)
@@ -53,20 +81,32 @@ class EacDateTimeSuggestions {
         return SubStr(token, -StrLen(observed)) == observed ? token : ""
     }
 
-    static Matches(field, token, typed, observedWord := "") {
+    static Matches(field, token, typed, &label := "") {
         if typed
-            return this.MatchesTyped(field, token, observedWord)
+            return this.MatchesTyped(field, token, &label)
         if !field || token = ""
             return false
         after := SubStr(field.After, 1, 1)
-        ; Accept Japanese text and prose separators while keeping identifier
-        ; and URL continuations outside the alias boundary.
+        marked := this.IsMarkedAlias(token)
         if after != "" && !RegExMatch(after, "^[\s\p{Han}\p{Hiragana}\p{Katakana}々ー\p{Pe}\p{Pf}、。！？；：，・,;!→⇒〜～]$")
+            && !(marked && this.PlainAsciiAfter(field.After))
             return false
         offset := StrLen(field.Before) - StrLen(token)
         if offset < 0 || !(SubStr(field.Before, offset + 1) == token)
             return false
+        left := SubStr(field.Before, 1, offset)
         previous := SubStr(field.Before, offset, 1)
+        if marked {
+            RegExMatch(left, "[^\r\n]*\z", &line)
+            RegExMatch(left, "\S*\z", &segment)
+            nearby := segment[0]
+            if (StrLen(field.Before) >= 128 && StrLen(nearby) = offset)
+                || EacFieldGuard.HasPathMarker(line[0]) || InStr(SubStr(left, -1) SubStr(token, 1, 1), "::")
+                || RegExMatch(nearby, "[./@?=&#%\\]")
+                return false
+            label := nearby
+            return true
+        }
         if offset = 0 || RegExMatch(previous, "^\s$")
             return true
         ; Japanese text and punctuation can start an alias. Keep separators
@@ -74,20 +114,19 @@ class EacDateTimeSuggestions {
         if !RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー\p{P}\p{S}]$")
             || RegExMatch(previous, "^[\p{Pc}./\\@'-]$")
             return false
-        RegExMatch(SubStr(field.Before, 1, offset), "[^\r\n]*\z", &line)
+        RegExMatch(left, "[^\r\n]*\z", &line)
         return !InStr(SubStr(line[0], -2) SubStr(token, 1, 1), "::") && !EacFieldGuard.HasPathMarker(line[0])
     }
 
-    static MatchesTyped(field, token, observedWord := "") {
+    static MatchesTyped(field, token, &label := "") {
         if !field || token = ""
             return false
         offset := StrLen(field.Before) - StrLen(token)
         if offset < 0 || !(SubStr(field.Before, offset + 1) == token)
             return false
         after := SubStr(field.After, 1, 1)
-        ; Accept the same text boundary as a word, except for numeric
-        ; expressions, paths, and a possible existing weekday suffix.
-        if !EacFieldGuard.IsTokenBoundary(after) || RegExMatch(after, "[\p{N}(（,，．：\\+＋=＝*＊%％‰−－]")
+        asciiAfter := this.PlainAsciiAfter(field.After)
+        if !asciiAfter && (!EacFieldGuard.IsTokenBoundary(after) || RegExMatch(after, "[\p{N}(（,，．：\\+＋=＝*＊%％‰−－]"))
             return false
 
         left := SubStr(field.Before, 1, offset)
@@ -97,22 +136,30 @@ class EacDateTimeSuggestions {
         if (StrLen(field.Before) >= 128 && StrLen(nearby) = offset)
             || EacFieldGuard.HasPathMarker(nearby token)
             return false
+        if asciiAfter {
+            RegExMatch(left, "[^\r\n]*\z", &line)
+            if EacFieldGuard.HasPathMarker(line[0])
+                return false
+        }
 
         if offset = 0
             return true
         previous := SubStr(left, -1)
+        ; Recognize a plain label from the editor even when it was entered earlier.
+        if RegExMatch(nearby, "^[^./@:?=&#%+\\]*[A-Za-z]\z") {
+            RegExMatch(left, "[^\r\n]*\z", &line)
+            if EacFieldGuard.HasPathMarker(line[0])
+                return false
+            label := nearby
+            return true
+        }
         if SubStr(token, 1, 1) = "/"
             return !RegExMatch(previous, "^[\p{N}-]$")
                 && (!InStr(nearby, "/") || this.FollowsParenthesisAfterDate(left, nearby))
         if previous = ":" || previous = "："
             return offset = 1 || !RegExMatch(SubStr(left, -2, 1), "^[\p{N}:：]$")
-        ; A short date can follow an English label entered with it. Inserting
-        ; digits alone inside existing English text uses the word boundary.
         if RegExMatch(left, "(?:=>|->|[→⇒]|(?<!\p{N})[,，])\z")
-            || (!InStr(nearby, "/") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$"))
-            || (RegExMatch(token, "^[0-9]{1,2}(?:/[0-9]{1,2})?\z")
-                && RegExMatch(nearby, "^[A-Za-z\p{Han}\p{Hiragana}\p{Katakana}々ー]+\z")
-                && StrLen(observedWord) > StrLen(token) && EacFieldGuard.Matches(field, observedWord)) {
+            || (!InStr(nearby, "/") && RegExMatch(previous, "^[\p{Han}\p{Hiragana}\p{Katakana}々ー]$")) {
             ; A drive or UNC path can span whitespace before a label or separator.
             RegExMatch(left, "[^\r\n]*\z", &line)
             return !EacFieldGuard.HasPathMarker(line[0])
@@ -131,7 +178,7 @@ class EacDateTimeSuggestions {
         date := this.Describe(earlier[2])
         text := earlier[1] earlier[2]
         return date && this.TypedStamp(date, A_Now) != ""
-            && this.MatchesTyped({Before: text, After: ""}, earlier[2], text)
+            && this.MatchesTyped({Before: text, After: ""}, earlier[2])
     }
 
     static HasDateFormats(date) => date.Kind = "Typed" || date.Kind = "Day" || date.Kind = "Weekday"
@@ -144,7 +191,9 @@ class EacDateTimeSuggestions {
             stamp := this.DateStamp(date, now)
             if stamp != "" {
                 formats := this.DateFormats(stamp, formatCounts)
-                if typed && !date.HasOwnProp("Short")
+                if date.HasOwnProp("TwoDigitYear")
+                    this.PrioritizeTypedFormat(formats, this.SlashDate(stamp) this.WeekdaySuffix(stamp), true)
+                else if typed && !date.HasOwnProp("Short")
                     this.PrioritizeTypedFormat(formats, token this.WeekdaySuffix(stamp))
             }
         } else {
@@ -185,7 +234,7 @@ class EacDateTimeSuggestions {
         return DateAdd(now, offset, "Days")
     }
 
-    static PrioritizeTypedFormat(formats, value) {
+    static PrioritizeTypedFormat(formats, value, replaceToken := false) {
         original := {Word: value}
         for index, item in formats {
             if item.Word == value {
@@ -193,7 +242,7 @@ class EacDateTimeSuggestions {
                 break
             }
         }
-        original.ReplaceToken := false
+        original.ReplaceToken := replaceToken
         formats.InsertAt(1, original)
     }
 

@@ -383,6 +383,19 @@ CheckDateTime() {
             Assert(item.Word == shortFormats[index + (index >= 7)], "short date order with limit " limit " " index)
     }
     Assert(DateItems("12", "20261203143508")[2].Word == "12/12(土)", "month and day with weekday ranks second")
+    yearEnd := "20261211143508"
+    for entry in [["3/4", "2026/03/04"], ["12/1", "2026/12/01"], ["27/3/4", "2027/03/04"],
+        ["27/2/1", "2027/02/01"], ["12/1/2", "2012/01/02"], ["00/2/29", "2000/02/29"],
+        ["24/2/29", "2024/02/29"], ["99/12/31", "2099/12/31"]] {
+        item := DateItems(entry[1], yearEnd)[1]
+        Assert(SubStr(item.Word, 1, 10) == entry[2] && item.ReplaceToken, "resolved full year " entry[1])
+    }
+    items := DateItems("27/10/1", yearEnd, [], 9, Map("md-slash-weekday", 10, "ymd-hyphen", 5))
+    Assert(items.Length = 9 && items[1].Word == "2027/10/01(金)" && items[1].FormatId == "ymd-slash-weekday"
+        && items[1].ReplaceToken && items[2].Word == "10/01(金)" && items[3].Word == "2027-10-01",
+        "two-digit year leads with the full year and preserves the remaining learned order")
+    for index, item in items
+        Assert(index = 1 || item.Word != items[1].Word, "do not duplicate the promoted full year")
     counts := Map("md-slash", 9, "ymd-compact", 3, "ymd-hyphen", 2, "md-slash-weekday", 2)
     items := DateItems("11/03", stamp, [], 6, counts)
     Assert(items.Length = 6 && items[1].Word == "20261103" && items[2].Word == "11/03(火)"
@@ -399,6 +412,7 @@ CheckDateTime() {
         && !DateItems("2026-11-03", stamp, [], 1, counts)[1].HasOwnProp("FormatId"),
         "shared dates have distinct format IDs and the original nonstandard append has none")
     for token in ["0", "32", "31", "/", "/0", "/31", "/32", "10/", "10/50", "13/1", "2/29", "1900/02/29", "2026/11-29",
+        "27/2/29", "27/13/1", "27/10/", "27-10-1", "27/10-1", "7/10/1", "271001",
         "202611299", "2026/11/29(日)", "https://example/2026/11/29", "YES", "yest", "Kyo", ";D", ";date"]
         Assert(!DateItems(token, stamp).Length, "invalid or incomplete date " token)
     Assert(DateItems("/30", stamp)[1].Word == "2026/11/30(月)", "last day of the current month")
@@ -426,11 +440,12 @@ CheckDateTime() {
         ["test3", "", "3"], ["test11", "。", "11"], ["v2", "", "2"],
         ["test11/20", "", "11/20"], ["対応11/20", "】", "11/20"],
         ["（11/3", "）", "11/3"], ["prefix;29", "", "29"], ["abc/3", "", "/3"], ["予定/3", "】", "/3"],
-        ["2026/12/03(/3", "", "/3"], ["2026/12/03（/3", "）", "/3"],
+        ["2026/12/03(/3", "", "/3"], ["2026/12/03（/3", "）", "/3"], ["abc2026/12/03(/3", "", "/3"],
         ["予定：2026/12/03(/3", "", "/3"], ["11/3(/3", "", "/3"], ["=>11", "", "11"],
         ["変更前->11/3", "）", "11/3"], ["候補→/11", "", "/11"], ["再調整⇒20261129", "", "20261129"],
-        ["予定,11", "、", "11"], ["予定，11", "、", "11"]]
-        Assert(EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true, entry[1]),
+        ["予定,11", "、", "11"], ["予定，11", "、", "11"], ["test3", "x", "3"],
+        ["test11/20", "x", "11/20"], ["from27/10/1", "to", "27/10/1"]]
+        Assert(EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true),
             "numeric date matches context " entry[1] entry[2])
     for entry in [["https://example/29", "", "/29"], ["www.example.com/3", "", "/3"], ["C:/3", "", "/3"],
         ["C:3", "", "3"], ["file:/3", "", "/3"],
@@ -438,11 +453,14 @@ CheckDateTime() {
         ["https://example/2026/12/03(/3", "", "/3"], ["C:/2026/12/03(/3", "", "/3"],
         ["C:/folder name 2026/12/03(/3", "", "/3"], ["\\server\share/2026/12/03（/3", "", "/3"],
         ["nested/folder(/3", "", "/3"], ["nested/2026/12/03(/3", "", "/3"], ["2026/12/03(folder/3", "", "/3"],
-        ["2026/02/29(/3", "", "/3"], ["abc2026/12/03(/3", "", "/3"],
-        ["test123", "", "23"], ["test11", "0", "11"], ["test3", "x", "3"], ["test11/20", "x", "11/20"],
+        ["2026/02/29(/3", "", "/3"],
+        ["test123", "", "23"], ["test11", "0", "11"], ["test3", "x1", "3"], ["test11/20", "x.com", "11/20"],
+        ["test27/10/1", "x/path", "27/10/1"], ["test27/10/1", "example@host", "27/10/1"],
         ["https://example/test11", "", "11"], ["C:/folder name test3", "", "3"],
         ["nested/test11/20", "", "11/20"], ["./test11/20", "", "11/20"], ["www.exampletest11", "", "11"],
-        ["test20261129", "", "20261129"], ["予定3", "９", "3"], ["予定3", "_", "3"],
+        ["mail@example27/10/1", "", "27/10/1"], ["folder.test27/10/1", "", "27/10/1"],
+        ["nested/test27/10/1", "", "27/10/1"], ["C:/folder name test/3", "", "/3"],
+        ["予定3", "９", "3"], ["予定3", "_", "3"],
         ["予定3", "．", "3"], ["予定3", "%", "3"], ["予定3", "\", "3"],
         ["nested/予定3", "件", "3"], ["nested/予定20261129", "確", "20261129"],
         ["https://example/予定3", "", "3"], ["C:/folder name予定3", "", "3"],
@@ -451,16 +469,13 @@ CheckDateTime() {
         ["abc>11", "", "11"], ["https://example/=>11", "", "11"], ["C:/folder name=>11", "", "11"],
         ["C:/folder name,11", "", "11"], ["203", "", "/3"], ["2026/11/29", "(", "2026/11/29"],
         ["2026/11/29", "（", "2026/11/29"], ["29", "1", "29"], ["29", "/", "29"]]
-        Assert(!EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true, entry[1]),
+        Assert(!EacDateTimeSuggestions.Matches({Before: entry[1], After: entry[2]}, entry[3], true),
             "numeric date refuses adjoining text " entry[1] entry[2])
-    for token in ["3", "11/20"] {
+    for token in ["3", "/3", "11/20", "27/10/1", "2026/11/29", "2026-11-29", "20261129"] {
         field := {Before: "test" token, After: "確認"}
-        Assert(!EacDateTimeSuggestions.Matches(field, token, true, token)
-            && EacDateTimeSuggestions.Matches(field, token, true, "test" token),
-            "short date requires observation of the adjoining ASCII label " token)
+        Assert(EacDateTimeSuggestions.Matches(field, token, true, &label) && label == "test",
+            "all numerical dates can follow an existing ASCII label " token)
     }
-    Assert(EacDateTimeSuggestions.Matches({Before: "test/3", After: "確認"}, "/3", true, "/3"),
-        "an explicit slash day may follow an existing ASCII label")
     for left in ["", "予定 ", "予定", "（", "=>", "→", "予定:", "予定，"]
         Assert(EacDateTimeSuggestions.Matches({Before: left "today", After: " tail"}, "today", false),
             "relative date accepts a preceding boundary " left)
@@ -473,6 +488,21 @@ CheckDateTime() {
     for right in ["x", "1", "１", "_name", "-value", ".example", "@example", "/path", "://example"]
         Assert(!EacDateTimeSuggestions.Matches({Before: "（today", After: right}, "today", false),
             "relative date refuses an identifier or URL continuation on the right " right)
+    for token in [";kin", ":kin", ";today", ":kyo", ";now", ";d", ":t"] {
+        Assert(DateItems(token, stamp).Length && EacDateTimeSuggestions.Matches({Before: "from" token, After: "to"}, token, false),
+            "a marked alias can replace its marker between English words " token)
+    }
+    for left in ["https://example/test", "C:/folder name test", "folder/test", "name@example", "std:"]
+        Assert(!EacDateTimeSuggestions.Matches({Before: left ":kin", After: "to"}, ":kin", false),
+            "marking an alias retains the left path and identifier guards")
+    for right in ["12", "x2", "tail.com", "tail/path", "tail_name"]
+        Assert(!EacDateTimeSuggestions.Matches({Before: "from;kin", After: right}, ";kin", false),
+            "marking an alias retains the right numeric and path guards")
+    Assert(EacDateTimeSuggestions.ObservedAliasToken({Before: "from:kin"}, "kin") == ":kin"
+        && EacDateTimeSuggestions.ObservedAliasToken({Before: "from;kin"}, ";kin") == ";kin"
+        && EacDateTimeSuggestions.ObservedAliasToken({Before: "from;kin"}, "in") == ""
+        && EacDateTimeSuggestions.ObservedAliasToken({Before: "fromkin"}, "kin") == "",
+        "an existing marker is usable only with the complete newly observed reading")
     Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "（/03", After: "）"}, "3") == "/03",
         "a numeric suffix can restore the preceding slash and zero")
     Assert(EacDateTimeSuggestions.ObservedTypedToken({Before: "11/3", After: ""}, "3") == "11/3",
@@ -489,10 +519,10 @@ CheckDateTime() {
     Assert(tracker.Word == ";dt", "longer dedicated shortcut keeps the entire token")
     tracker.Reset()
     tracker.Feed("text;d", "date")
-    Assert(tracker.Blocked, "semicolon in an existing word does not start the shortcut")
+    Assert(tracker.Blocked, "semicolon in an existing word still ends ordinary word tracking")
     Assert(EacDateTimeSuggestions.AliasToken(tracker.DateAliasTail) == ";d"
-        && !EacDateTimeSuggestions.Matches({Before: "text;d", After: ""}, ";d", false),
-        "a semicolon shortcut still needs a boundary before the semicolon")
+        && EacDateTimeSuggestions.Matches({Before: "text;d", After: ""}, ";d", false),
+        "the tracked semicolon is an explicit date boundary")
     tracker.Feed("（kyox", "date")
     tracker.Backspace()
     Assert(EacDateTimeSuggestions.AliasToken(tracker.DateAliasTail) == "kyo",

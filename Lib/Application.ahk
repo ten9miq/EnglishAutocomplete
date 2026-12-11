@@ -507,6 +507,13 @@ class EacApplication {
         return false
     }
 
+    DateRightLimit() {
+        if this.Tracker.DateRun != "" || (this.ImeRecovery && this.ImeRecovery.Numeric)
+            || EacDateTimeSuggestions.Describe(EacDateTimeSuggestions.AliasToken(this.Tracker.DateAliasTail))
+            return EacDateTimeSuggestions.RightContextLimit
+        return 1
+    }
+
     Snapshot(&retryTarget := false) {
         retryTarget := false
         this.SafetyReason := "Disabled"
@@ -528,7 +535,8 @@ class EacApplication {
             return false
         }
         this.SafetyReason := "Field"
-        field := EacFieldGuard.Read(context, &retryTarget)
+        rightLimit := policy.Enabled ? this.DateRightLimit() : 1
+        field := EacFieldGuard.Read(context, &retryTarget, rightLimit)
         if !field {
             this.SafetyReason := EacFieldGuard.LastReason
             return false
@@ -536,7 +544,7 @@ class EacApplication {
         if ime.Reason = "IMEHalfwidthAlphanumeric" {
             ; Composition queries must not validate text captured before a
             ; remote provider changed it. Keep the same local text/caret snapshot.
-            verified := EacFieldGuard.Read(context)
+            verified := EacFieldGuard.Read(context, , rightLimit)
             if !verified || !EacFieldGuard.SamePosition(verified, field)
                 || !(verified.Before == field.Before) || !(verified.After == field.After) {
                 this.SafetyReason := "TextChanged"
@@ -735,14 +743,15 @@ class EacApplication {
             wordPrefix := StrLen(word) >= this.Config.MinLength && EacSuggestionEngine.ValidPrefix(word)
             numericDate := this.Tracker.DateRun != ""
             dateToken := numericDate ? EacDateTimeSuggestions.ObservedTypedToken(snapshot.Field, this.Tracker.DateRun)
-                : EacDateTimeSuggestions.AliasToken(prefix != "" ? prefix : this.Tracker.DateAliasTail)
+                : this.ObservedDateAlias(snapshot.Field)
             date := EacDateTimeSuggestions.Describe(dateToken)
             ; A provider can briefly include obsolete text to the left of the
             ; observed keys. Do not cache a negative result for a longer token.
             fullyObservedDate := numericDate && dateToken == this.Tracker.DateRun
             invalidDateToken := fullyObservedDate && !date
+            dateLabel := ""
             if date && ((date.Kind = "Typed") != numericDate
-                || !EacDateTimeSuggestions.Matches(snapshot.Field, dateToken, numericDate, prefix))
+                || !EacDateTimeSuggestions.Matches(snapshot.Field, dateToken, numericDate, &dateLabel))
                 date := false
             if !wordPrefix && !date {
                 if invalidDateToken && generation = this.Tracker.Generation
@@ -751,6 +760,13 @@ class EacApplication {
                 return
             }
             shownDate := this.DateCandidate()
+            if date && shownDate && this.Target && this.Target.HasOwnProp("DateLabel")
+                && this.ShownGeneration = generation && dateToken == shownDate.DateToken
+                && !(dateLabel == this.Target.DateLabel) {
+                this.Reset()
+                return
+            }
+            snapshot.DateLabel := dateLabel
             if this.ShownGeneration != this.Tracker.Generation
                 || appended != shownAppended
                 || !((date ? dateToken : "") == (shownDate ? shownDate.DateToken : "")) {
@@ -1405,11 +1421,18 @@ class EacApplication {
         return this.Items[1]
     }
 
+    ObservedDateAlias(field) {
+        date := EacDateTimeSuggestions.ObservedAliasToken(field, this.Tracker.DateAliasTail)
+        return date != "" ? date : EacDateTimeSuggestions.ObservedAliasToken(field, this.Tracker.Word)
+    }
+
     DateInputMatches(field, item) {
-        word := this.Tracker.Word
         observed := item.TypedDate ? EacDateTimeSuggestions.ObservedTypedToken(field, this.Tracker.DateRun)
-            : EacDateTimeSuggestions.AliasToken(word != "" ? word : this.Tracker.DateAliasTail)
-        return item.DateToken == observed && EacDateTimeSuggestions.Matches(field, observed, item.TypedDate, this.Tracker.Word)
+            : this.ObservedDateAlias(field)
+        label := ""
+        expectedLabel := this.Target && this.Target.HasOwnProp("DateLabel") ? this.Target.DateLabel : ""
+        return item.DateToken == observed && EacDateTimeSuggestions.Matches(field, observed, item.TypedDate, &label)
+            && label == expectedLabel
     }
     WordInputMatches(field, target) {
         if !target.HasOwnProp("AppendedWord")

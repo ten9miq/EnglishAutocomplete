@@ -480,12 +480,35 @@ RunDateTimeTests() {
     Assert(!App.Commit() && TestEdit.Value == "10/5", "focus change cancels a dated edit")
 
     Prepare()
+    SetUnobservedDateFixtureText("予定確認", 2)
+    EnterDateFixtureText("12/1")
+    Assert(App.Visible && App.Selected = 0 && SubStr(App.Items[1].Word, 1, 4) == A_YYYY,
+        "the two-part preview uses this year")
+    EnterDateFixtureText("/")
+    Assert(!App.Visible, "the second slash closes the unfinished preview")
+    EnterDateFixtureText("2")
+    Assert(App.Visible && App.Items[1].Word == "2012/01/02(月)", "the third part makes the first part an explicit year")
+    SendFixture("{BS}")
+    Sleep App.Config.DebounceMs + 30
+    Assert(!App.Visible && TestEdit.Value == "予定12/1/確認", "Backspace clears the explicit-year preview")
+    SendFixture("{BS}")
+    Sleep App.Config.DebounceMs + 30
+    Assert(App.Visible && App.Items[1].DateToken == "12/1" && SubStr(App.Items[1].Word, 1, 4) == A_YYYY,
+        "Backspace restores the same-year month and day")
+    EnterDateFixtureText("/2")
+    App.Action(bindings["tab"])
+    SendFixture("{Enter}")
+    Sleep 100
+    Assert(TestEdit.Value == "予定2012/01/02(月)確認", "Tab then Enter replaces only the explicit date")
+
+    Prepare()
     EnterDateFixtureText(";d")
     App.Action(bindings["tab"])
     EnterDateFixtureText("t")
     Assert(App.Visible && App.Items[1].DateToken == ";dt" && !App.Selected, "longer shortcut invalidates the prior selection")
 
     for token in ["2026/02/29", "https://fixture/2024/02/29", "x/2024/02/29", "2024/02-29",
+        "https://fixture/test27/10/1", "test27/2/29", "C:/folder name test27/10/1",
         "https://fixture/3", "C:/3", "\\server\share/3", "12:3", "test123", "test32", "1234567890123",
         "https://fixture/2026/12/03(/3", "C:/folder name 2026/12/03(/3", "nested/folder(/3"] {
         Prepare()
@@ -626,7 +649,7 @@ RunEmbeddedCompletionTests() {
     try {
         for provider in ["Native", "UIA"] {
             App.DateTestUia := provider = "UIA"
-            for token in ["confi", "3", "/03", "11/3", "20261129", "2024/2/29", "2026-11-29"] {
+            for token in ["confi", "3", "/03", "11/3", "27/10/1", "20261129", "2024/2/29", "2026-11-29"] {
                 Prepare()
                 SetUnobservedDateFixtureText("予定確認", 2)
                 EnterDateFixtureText(token)
@@ -660,28 +683,64 @@ RunEmbeddedCompletionTests() {
             Assert(App.Visible && App.Target.AppendedWord && App.Tracker.Word == "c", "one-letter appended preview in " provider)
             EnterDateFixtureText("o")
             Assert(App.Visible && App.Target.AppendedWord && App.Tracker.Word == "co", "second letter refreshes the preview in " provider)
-            for token in ["3", "11/20"] {
-                Prepare()
-                SetUnobservedDateFixtureText("test確認", 4)
-                EnterDateFixtureText(token)
-                Sleep App.Config.DebounceMs + 30
-                Assert(!App.Visible && TestEdit.Value == "test" token "確認",
-                    "an existing ASCII label blocks a bare date in " provider)
+            for existingLabel in [true, false] {
+                for token in ["3", "/3", "11/20", "27/10/1", "20261129", "2024/2/29", "2026-11-29"] {
+                    Prepare()
+                    SetUnobservedDateFixtureText(existingLabel ? "test確認" : "確認", existingLabel ? 4 : 0)
+                    EnterDateFixtureText(existingLabel ? token : "test" token)
+                    Sleep App.Config.DebounceMs + 30
+                    Assert(App.Visible && !App.Selected && App.Items[1].DateToken == token,
+                        "all date forms after a typed or existing ASCII label in " provider " for " token)
+                    expected := App.Items[1].Word
+                    App.Selected := 1
+                    CommitFixtureDate()
+                    Assert(TestEdit.Value == "test" expected "確認", "the ASCII label and right text remain in " provider)
+                }
             }
             Prepare()
-            SetUnobservedDateFixtureText("test確認", 4)
-            EnterDateFixtureText("/3")
+            SetUnobservedDateFixtureText("test27/10/確認", 10)
+            EnterDateFixtureText("1")
             Sleep App.Config.DebounceMs + 30
-            Assert(App.Visible && App.Items[1].DateToken == "/3", "explicit slash date after existing ASCII text in " provider)
+            Assert(App.Visible && App.Items[1].DateToken == "27/10/1" && App.Items[1].Word == "2027/10/01(金)",
+                "typing the final day completes an existing date after the ASCII label in " provider)
 
-            Prepare()
-            SetUnobservedDateFixtureText("確認", 0)
-            EnterDateFixtureText("test3")
-            Sleep App.Config.DebounceMs + 30
-            Assert(App.Visible && App.Items[1].DateToken == "3", "one observed label and date in " provider)
-            App.Selected := 1
-            SetUnobservedDateFixtureText("kind3確認", 5)
-            Assert(!App.Commit() && TestEdit.Value == "kind3確認", "commit refuses an externally changed ASCII label in " provider)
+            for refresh in [true, false] {
+                Prepare()
+                SetUnobservedDateFixtureText("test確認", 4)
+                EnterDateFixtureText("3")
+                Sleep App.Config.DebounceMs + 30
+                Assert(App.Visible && App.Items[1].DateToken == "3", "a date after an existing ASCII label in " provider)
+                App.Selected := 1
+                SetUnobservedDateFixtureText("kind3確認", 5)
+                if refresh {
+                    App.Refresh()
+                    Assert(!App.Visible && !App.Selected, "refresh cancels the changed label's selection in " provider)
+                } else
+                    Assert(!App.Commit(), "commit refuses an externally changed ASCII label in " provider)
+                Assert(TestEdit.Value == "kind3確認", "refusing a stale candidate preserves the editor text in " provider)
+            }
+
+            for entry in [["leftRight", 4, "27/10/1", "27/10/1"], ["leftRight", 4, "11/20", "11/20"],
+                ["leftRight", 4, ";kin", ";kin"], ["leftRight", 4, ":kin", ":kin"],
+                ["left;Right", 5, "kin", ";kin"], ["left:Right", 5, "today", ":today"]] {
+                Prepare()
+                SetUnobservedDateFixtureText(entry[1], entry[2])
+                EnterDateFixtureText(entry[3])
+                Assert(App.Visible && !App.Selected && App.Items[1].DateToken == entry[4],
+                    "date preview between existing English letters in " provider " for " entry[3])
+                expected := App.Items[1].Word
+                App.Selected := 1
+                CommitFixtureDate()
+                Assert(TestEdit.Value == "left" expected "Right",
+                    "the date and any alias marker are replaced while preserving English text in " provider)
+            }
+            for entry in [["leftRight", 4, "kin"], ["leftmore.com", 4, "27/10/1"],
+                ["leftmore/path", 4, ":kin"], ["leftmore12", 4, ";kin"], ["https://example/leftRight", 20, ";kin"]] {
+                Prepare()
+                SetUnobservedDateFixtureText(entry[1], entry[2])
+                EnterDateFixtureText(entry[3])
+                Assert(!App.DateCandidate(), "no date for an unmarked embedded alias or a path in " provider " for " entry[3])
+            }
         }
     } finally App.DateTestUia := useUia
 }
@@ -730,6 +789,18 @@ RunDateImeTests() {
             App.Selected := 1
             CommitFixtureDate()
             Assert(TestEdit.Value == "予定" expected "確認", "recovered date replaces only the digits in " provider)
+
+            Prepare()
+            ArmDateImeFixture(modeledIme, "3")
+            SetUnobservedDateFixtureText("test3確認", 5)
+            modeledIme.Open := false
+            App.Tick()
+            Assert(App.Visible && !App.Selected && App.Items[1].DateToken == "3",
+                "a committed IME day may follow an existing ASCII label in " provider)
+            expected := App.Items[1].Word
+            App.Selected := 1
+            CommitFixtureDate()
+            Assert(TestEdit.Value == "test" expected "確認", "IME date confirmation preserves the ASCII label in " provider)
         }
 
         App.DateTestUia := false
@@ -746,8 +817,8 @@ RunDateImeTests() {
         App.Selected := 1
         Assert(!App.Commit() && TestEdit.Value == "20261128", "changed editor text cancels recovered date acceptance")
 
-        for entry in [["予定１３", -1], ["予定13", -1], ["予定3A", 3], ["予定3９", 3],
-            ["test3確認", 5], ["https://example/予定3", -1]] {
+        for entry in [["予定１３", -1], ["予定13", -1], ["予定3A1", 3], ["予定3９", 3],
+            ["https://example/test3確認", 21], ["https://example/予定3", -1]] {
             Prepare()
             ArmDateImeFixture(modeledIme, "3")
             SetUnobservedDateFixtureText(entry[1], entry[2])
@@ -1057,7 +1128,7 @@ class TestApplication extends EacApplication {
         this.SnapshotCalls += 1
         result := super.Snapshot(&retryTarget)
         if result && this.DateTestUia {
-            field := EacUiaFieldProvider.Read(result.Context, &retryTarget)
+            field := EacUiaFieldProvider.Read(result.Context, &retryTarget, this.DateRightLimit())
             if !field {
                 this.SafetyReason := EacFieldGuard.LastReason
                 return false

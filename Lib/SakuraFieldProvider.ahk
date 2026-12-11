@@ -5,17 +5,17 @@
 class EacSakuraFieldProvider {
     static Busy := false
 
-    static Read(context) {
+    static Read(context, rightLimit := 1) {
         if this.Busy
             return EacFieldGuard.Reject("TextChanged")
         if EacSakuraQuery.Pending.Count
             return EacFieldGuard.Reject("SakuraPending")
         this.Busy := true
-        try return this.ReadCurrent(context)
+        try return this.ReadCurrent(context, rightLimit)
         finally this.Busy := false
     }
 
-    static ReadCurrent(context) {
+    static ReadCurrent(context, rightLimit) {
         try {
             if StrLower(WinGetProcessName("ahk_id " context.Hwnd)) != "sakura.exe"
                 return EacFieldGuard.Reject("SakuraIdentity")
@@ -59,7 +59,7 @@ class EacSakuraFieldProvider {
                 }
                 offset := Max(0, column - 128)
                 before := "", after := ""
-                if !empty && !this.Neighborhood(context, lease, row, column, offset, &before, &after)
+                if !empty && !this.Neighborhood(context, lease, row, column, offset, rightLimit, &before, &after)
                     return EacFieldGuard.Reject("SakuraText")
                 if !this.Cursor(context, lease, &nextRow, &nextColumn) || nextRow != row || nextColumn != column
                     return EacFieldGuard.Reject("TextChanged")
@@ -67,7 +67,7 @@ class EacSakuraFieldProvider {
                     if !EacSakuraQuery.Call(context.Hwnd, 0x80E2, 0, 0, lease, &verifiedLines) || verifiedLines != lines
                         return EacFieldGuard.Reject("TextChanged")
                 } else {
-                    if !this.Neighborhood(context, lease, row, column, offset, &verifiedBefore, &verifiedAfter)
+                    if !this.Neighborhood(context, lease, row, column, offset, rightLimit, &verifiedBefore, &verifiedAfter)
                         || !(before == verifiedBefore) || !(after == verifiedAfter)
                         return EacFieldGuard.Reject("TextChanged")
                 }
@@ -99,17 +99,17 @@ class EacSakuraFieldProvider {
         return row >= 0 && column >= 0
     }
 
-    static Neighborhood(context, lease, row, column, offset, &before, &after) {
+    static Neighborhood(context, lease, row, column, offset, rightLimit, &before, &after) {
         before := "", after := ""
         if !EacSakuraQuery.Call(context.Hwnd, 0x80D0, row, offset, lease, &remaining) ; MYWM_GETLINEDATA
             || remaining > 0x7FFFFFFF || remaining < column - offset
             return false
-        count := Min(remaining, column - offset + 1)
+        count := Min(remaining, column - offset + rightLimit)
         value := count ? StrGet(lease.View + 16, count, "UTF-16") : ""
         if StrLen(value) != count ; embedded NUL/short response is unknown
             return false
         before := SubStr(value, 1, column - offset)
-        after := SubStr(value, column - offset + 1, 1)
+        after := SubStr(value, column - offset + 1)
         return true
     }
 

@@ -25,7 +25,7 @@ class EacFieldGuard {
             "Ptr*", &result, "Ptr")
     }
 
-    static Read(context, &retryTarget := false) {
+    static Read(context, &retryTarget := false, rightLimit := 1) {
         retryTarget := false
         this.LastReason := "UnknownField"
         if !context
@@ -33,13 +33,13 @@ class EacFieldGuard {
         try {
             cls := WinGetClass("ahk_id " context.Focus)
             if cls = "SakuraView182"
-                return EacSakuraFieldProvider.Read(context)
+                return EacSakuraFieldProvider.Read(context, rightLimit)
             ; App/window class names do not establish text-field safety. Other
             ; frameworks may publish the same verifiable UIA Edit contract.
             ; Keep native controls on their stricter native path: a rejected
             ; password/readonly Edit must never fall through to another provider.
             if !this.IsNativeEditor(cls)
-                return EacUiaFieldProvider.Read(context, &retryTarget)
+                return EacUiaFieldProvider.Read(context, &retryTarget, rightLimit)
             if !this.NativeWritable(context)
                 return false
             if !this.Message(context.Focus, 0xB0, 0, 0, &selection)
@@ -60,7 +60,7 @@ class EacFieldGuard {
                 return this.Reject("FocusChanged")
             this.LastReason := "OK"
             ; Retain only the local token neighborhood, never the whole field.
-            return {Before: SubStr(value, Max(1, start - 127), Min(128, start)), After: SubStr(value, start + 1, 1),
+            return {Before: SubStr(value, Max(1, start - 127), Min(128, start)), After: SubStr(value, start + 1, rightLimit),
                 Position: start, Context: context}
         }
         return false

@@ -349,6 +349,12 @@ CheckDateRanking(app, user, bindings) {
             PreviewRankedDate(app, label)
             Assert(app.Visible && app.Items[1].FormatId == "ymd-hyphen", "labeled date uses the saved ranking " label)
         }
+        PreviewRankedDate(app, "test20261129")
+        Assert(app.Visible && app.Items[1].Word == "20261129(日)" && !app.Items[1].ReplaceToken,
+            "labeled four-digit year retains the original spelling")
+        PreviewRankedDate(app, "test27/10/1")
+        Assert(app.Visible && app.Items[1].Word == "2027/10/01(金)" && app.Items[1].ReplaceToken
+            && app.Items[2].FormatId == "ymd-hyphen", "labeled two-digit year expands ahead of learned alternatives")
         PreviewRankedDate(app, "test11")
         Assert(app.Items[1].DateToken == "11" && SubStr(app.Items[1].Word, -2) == "11",
             "two digits after an ASCII label alone mean a day this month")
@@ -362,7 +368,7 @@ CheckDateRanking(app, user, bindings) {
         Assert(app.Commit() && DateFixtureKeys == expected, "committing a labeled date replaces only the date portion")
 
         for text in ["test123", "test32", "test11/32", "https://fixture/test11/20", "folder/test11/20",
-            "C:/folder name test11", "test20261129"] {
+            "C:/folder name test11", "test27/2/29", "folder/test27/10/1"] {
             PreviewRankedDate(app, text)
             Assert(!app.Visible || !app.DateCandidate(), "unsafe or invalid labeled date does not show a date " text)
         }
@@ -386,7 +392,9 @@ CheckEmbeddedDateAliases(app, bindings) {
         ["予定:", ";d", true], ["（", ";dt", true], ["予定", "kino", true], ["予定", "kinou", true],
         ["", ":t", false, 2], ["時刻", ":t", true, 3], ["→", ":t", true, 6], ["（", ";t", true, 6],
         ["予定", "today", false, 1, "です"], ["（", "today", false, 1, "）"], ["記録", "now", true, 1, "、"],
-        ["（", ";dt", true, 1, "）"], ["時刻", ":t", false, 6, "です"]] {
+        ["（", ";dt", true, 1, "）"], ["時刻", ":t", false, 6, "です"],
+        ["prefix", ";d", true], ["prefix", ":t", false], ["from", ":kin", true, 1, "to"],
+        ["from", ";today", false, 1, "to"]] {
         app.Begin(), app.Reset()
         left := entry[1], token := entry[2]
         if entry[3] && left != ""
@@ -404,10 +412,10 @@ CheckEmbeddedDateAliases(app, bindings) {
             app.Action(bindings["tab"])
         if selected = 6
             Assert(app.Selected = 6 && app.CandidateCount() = 6, "Tab can select the sixth time format")
-        Assert(app.Commit() && DateFixtureKeys == expected, "date alias replaces only its own letters " left token)
+        Assert(app.Commit() && DateFixtureKeys == expected, "date alias replaces its reading and any marker " left token)
     }
-    for text in ["testtoday", "test_today", "test-kyo", "test;d", "www.example.test/→today", "予定Kyo",
-        "prefix:t", "std::t", "www.example.test/→:t"] {
+    for text in ["testtoday", "test_today", "test-kyo", "www.example.test/→today", "予定Kyo",
+        "std::t", "www.example.test/→:t", "https://example/path;kin", "folder/item:kin", "test;KIN"] {
         PreviewRankedDate(app, text, false)
         Assert(!app.Visible || !app.DateCandidate(), "identifier or uppercase text offers no date " text)
     }

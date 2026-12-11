@@ -218,6 +218,12 @@ TestRead() {
     Assert(InStr(api.Events, "Text,Text,Focus,PropertyFocus,Context,"), "focus and native context checked after final text reads")
     Assert(!api.Deadline && !EacUiaFieldProvider.Busy && EacFieldGuard.LastReason = "OK", "success clears lease")
 
+    api.Reset(), api.Content := "left" Repeat("x", 40), api.Caret := 4
+    field := EacUiaFieldProvider.Read(api.Native, , EacDateTimeSuggestions.RightContextLimit)
+    Assert(field && field.Before == "left" && field.After == Repeat("x", 32)
+        && api.TextLimits == "129,33,129,33," && api.Moves == "0:-128,1:32,",
+        "date lookahead rechecks at most 32 characters to the right")
+
     api.Reset(), api.Props[30003] := 50030, api.DocumentReadOnly := true
     Rejected("readonly document viewer is not an input", "UIAReadOnlyOrRange", true)
     api.Reset(), api.Content := Repeat("x", 220) "!", api.Caret := 220
